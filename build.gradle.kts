@@ -1,3 +1,6 @@
+import java.io.FileInputStream
+import java.util.Properties
+
 plugins {
     id("com.android.application") version "8.13.0"
     id("org.jetbrains.kotlin.android") version "2.0.21"
@@ -18,11 +21,31 @@ android {
         versionName = "1.0.0"
     }
 
+    // 릴리스 서명: keystore.properties가 있으면 전용 릴리스 키 사용,
+    // 없으면(다른 PC 등) 빌드 지속을 위해 디버그 키로 대체한다.
+    signingConfigs {
+        val keystoreProps = file("keystore.properties")
+        if (keystoreProps.exists()) {
+            val props = Properties()
+            FileInputStream(keystoreProps).use { props.load(it) }
+            create("release") {
+                storeFile = file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // 플레이스토어 배포 없이 APK 직접 설치가 목적이라 디버그 키로 서명한다.
-            signingConfig = signingConfigs.getByName("debug")
+            // 플레이스토어 배포 없이 APK 직접 설치가 목적 — 전용 릴리스 키로 서명한다.
+            signingConfig = if (signingConfigs.findByName("release") != null) {
+                signingConfigs.getByName("release")
+            } else {
+                signingConfigs.getByName("debug")
+            }
         }
     }
 
