@@ -26,11 +26,11 @@ object WorkerScheduler {
             ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<ExpiryCheckWorker>(1, TimeUnit.DAYS).build(),
         )
-        // 간격은 비동기 설정이므로 기본값(6시간)으로 먼저 예약하고,
-        // SettingsStore 변경 감지 시 rescheduleSync로 갱신한다.
+        // 처음 설치 시에만 기본값(6시간)으로 예약한다. 이미 예약돼 있으면 사용자가 고른 간격을
+        // 덮어쓰지 않도록 KEEP을 쓰고, 간격 변경은 설정 화면의 rescheduleSync가 맡는다.
         wm.enqueueUniquePeriodicWork(
             SYNC_WORK,
-            ExistingPeriodicWorkPolicy.UPDATE,
+            ExistingPeriodicWorkPolicy.KEEP,
             PeriodicWorkRequestBuilder<SyncWorker>(6, TimeUnit.HOURS).build(),
         )
     }

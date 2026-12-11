@@ -103,8 +103,8 @@ interface GiftIconDao {
 @Dao
 interface ProcessedItemDao {
 
-    @Query("SELECT COUNT(*) FROM processed_item WHERE sourceId = :sourceId AND sourceKey = :sourceKey")
-    suspend fun exists(sourceId: String, sourceKey: String): Int
+    @Query("SELECT * FROM processed_item WHERE sourceId = :sourceId AND sourceKey = :sourceKey")
+    suspend fun find(sourceId: String, sourceKey: String): ProcessedItem?
 
     @Query("SELECT COUNT(*) FROM processed_item WHERE sourceId = :sourceId")
     suspend fun countBySource(sourceId: String): Int

@@ -28,7 +28,7 @@ class SettingsStore(private val context: Context) {
         /** 주기 갱신 간격(시간). 1·3·6·12·24 중 하나. */
         val intervalHours: Long = 6,
         /** 만료 알림 시점(일 전). 0은 당일. */
-        val notifyDays: Set<String> = setOf("30", "7", "1", "0"),
+        val notifyDays: Set<String> = DEFAULT_NOTIFY_DAYS,
         val appLock: Boolean = false,
         /** 첫 스캔 범위(일). -1 = 전체. 온보딩에서 정하며 첫 스캔 후 소진된다. */
         val initialScanDays: Long = -1,
@@ -41,7 +41,7 @@ class SettingsStore(private val context: Context) {
             mmsEnabled = prefs[KEY_MMS_ENABLED] ?: true,
             kakaoEnabled = prefs[KEY_KAKAO_ENABLED] ?: true,
             intervalHours = prefs[KEY_INTERVAL_HOURS] ?: 6,
-            notifyDays = prefs[KEY_NOTIFY_DAYS] ?: setOf("30", "7", "1", "0"),
+            notifyDays = prefs[KEY_NOTIFY_DAYS] ?: DEFAULT_NOTIFY_DAYS,
             appLock = prefs[KEY_APP_LOCK] ?: false,
             initialScanDays = prefs[KEY_INITIAL_SCAN_DAYS] ?: -1,
             lastSyncAt = prefs[KEY_LAST_SYNC_AT] ?: 0,
@@ -102,6 +102,9 @@ class SettingsStore(private val context: Context) {
     }
 
     companion object {
+        /** 만료 알림 기본 시점(일 전). */
+        val DEFAULT_NOTIFY_DAYS = setOf("30", "7", "5", "3", "1", "0")
+
         private val KEY_ONBOARDED = booleanPreferencesKey("onboarded")
         private val KEY_MMS_ENABLED = booleanPreferencesKey("mms_enabled")
         private val KEY_KAKAO_ENABLED = booleanPreferencesKey("kakao_enabled")

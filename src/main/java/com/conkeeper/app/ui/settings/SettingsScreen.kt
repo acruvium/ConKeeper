@@ -2,6 +2,8 @@ package com.conkeeper.app.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,9 +31,12 @@ import com.conkeeper.app.work.WorkerScheduler
 import kotlinx.coroutines.launch
 
 private val intervalOptions = listOf(1L, 3L, 6L, 12L, 24L)
-private val notifyOptions = listOf("30" to "30일 전", "7" to "7일 전", "1" to "1일 전", "0" to "당일")
+private val notifyOptions = listOf(
+    "30" to "30일 전", "7" to "7일 전", "5" to "5일 전", "3" to "3일 전", "1" to "1일 전", "0" to "당일",
+)
 
 /** 설정 화면: 자동 갱신 주기, 만료 알림 시점, 정보. */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun SettingsScreen() {
     val app = LocalContext.current.applicationContext as ConKeeperApp
@@ -91,7 +96,8 @@ fun SettingsScreen() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.size(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 선택지가 많아 한 줄에 다 안 들어가면 다음 줄로 넘긴다.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     notifyOptions.forEach { (key, label) ->
                         val selected = settings?.notifyDays?.contains(key) == true
                         FilterChip(

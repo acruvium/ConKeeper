@@ -10,11 +10,23 @@ import kotlinx.coroutines.withContext
 data class MmsImageCandidate(
     val messageId: Long,
     val partId: Long,
-    /** 수신 시각(ms). 체크포인트 기준. */
+    /** 수신 시각(ms). MMS 저장소의 date 컬럼은 초 단위라 1000을 곱해 둔다. */
     val date: Long,
     val threadId: Long,
     val body: String?,
     val mimeType: String,
+)
+
+/**
+ * 한 번의 조회 결과.
+ * @param lastScanned 이번에 훑은 마지막 메시지의 (수신 시각 ms, _id). 이미지가 없는 메시지도 포함하므로
+ *   체크포인트를 여기까지 옮기면 장문 문자(LMS)만 이어져도 수집이 멈추지 않는다. 훑은 메시지가 없으면 null.
+ * @param hasMore 훑지 못한 메시지가 더 남아 있을 수 있으면 true
+ */
+data class MmsFetchResult(
+    val candidates: List<MmsImageCandidate>,
+    val lastScanned: Pair<Long, Long>?,
+    val hasMore: Boolean,
 )
 
 /**
@@ -26,11 +38,15 @@ class MmsCollector(private val context: Context) {
 
     /**
      * 체크포인트 이후의 이미지 파트 후보를 최대 [limit]건 가져온다.
-     * 오래된 순서로 정렬되므로 처리 후 마지막 항목이 새 체크포인트가 된다.
+     * 오래된 순서로 훑으며, 결과의 [MmsFetchResult.lastScanned]가 새 체크포인트가 된다.
+     * @param lastDate 체크포인트 수신 시각(ms)
      */
-    suspend fun fetchAfter(lastDate: Long, lastId: Long, limit: Int): List<MmsImageCandidate> =
+    suspend fun fetchAfter(lastDate: Long, lastId: Long, limit: Int): MmsFetchResult =
         withContext(Dispatchers.IO) {
             val resolver = context.contentResolver
+            val maxMessages = limit * 10
+            // MMS date 컬럼은 초 단위
+            val lastDateSec = lastDate / 1000L
 
             // 1) 체크포인트 이후 메시지 목록(오래된 순)
             val messages = mutableListOf<Triple<Long, Long, Long>>() // messageId, date, threadId
@@ -40,7 +56,7 @@ class MmsCollector(private val context: Context) {
                 Telephony.Mms.THREAD_ID,
             )
             val selection = "${Telephony.Mms.DATE} > ? OR (${Telephony.Mms.DATE} = ? AND ${Telephony.Mms._ID} > ?)"
-            val args = arrayOf(lastDate.toString(), lastDate.toString(), lastId.toString())
+            val args = arrayOf(lastDateSec.toString(), lastDateSec.toString(), lastId.toString())
             runCatching {
                 resolver.query(
                     Telephony.Mms.CONTENT_URI,
@@ -52,15 +68,21 @@ class MmsCollector(private val context: Context) {
                     val idCol = cursor.getColumnIndexOrThrow(Telephony.Mms._ID)
                     val dateCol = cursor.getColumnIndexOrThrow(Telephony.Mms.DATE)
                     val threadCol = cursor.getColumnIndexOrThrow(Telephony.Mms.THREAD_ID)
-                    while (cursor.moveToNext() && messages.size < limit * 3) {
-                        messages.add(Triple(cursor.getLong(idCol), cursor.getLong(dateCol), cursor.getLong(threadCol)))
+                    while (cursor.moveToNext() && messages.size < maxMessages) {
+                        messages.add(Triple(cursor.getLong(idCol), cursor.getLong(dateCol) * 1000L, cursor.getLong(threadCol)))
                     }
                 }
             }
 
             val result = mutableListOf<MmsImageCandidate>()
+            var lastScanned: Pair<Long, Long>? = null
+            var stoppedEarly = false
             for ((messageId, date, threadId) in messages) {
-                if (result.size >= limit) break
+                if (result.size >= limit) {
+                    stoppedEarly = true
+                    break
+                }
+                lastScanned = date to messageId
 
                 // 2) 메시지 파트에서 본문과 이미지 파트 찾기
                 var body: String? = null
@@ -106,7 +128,7 @@ class MmsCollector(private val context: Context) {
                     )
                 }
             }
-            result
+            MmsFetchResult(result, lastScanned, hasMore = stoppedEarly || messages.size >= maxMessages)
         }
 
     /** 이미지 파트 바이트. 실패하면 null. */

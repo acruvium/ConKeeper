@@ -1,23 +1,52 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 기프티콘(선물 티켓) 모양foreground -->
+<!-- 런처 아이콘 전경: 리본을 두른 기프티콘 쿠폰(바코드·절취선). 안전 영역(지름 66dp) 안에 배치 -->
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp"
     android:height="108dp"
     android:viewportWidth="108"
     android:viewportHeight="108">
     <group
-        android:scaleX="0.5"
-        android:scaleY="0.5"
-        android:translateX="27"
-        android:translateY="27">
+        android:pivotX="54"
+        android:pivotY="54"
+        android:rotation="-10">
+        <!-- 그림자 -->
+        <group
+            android:translateX="1.5"
+            android:translateY="2.5">
+            <path
+                android:fillColor="#002A66"
+                android:fillAlpha="0.28"
+                android:pathData="M33,42H75A5,5 0 0 1 80,47V52.5A4.5,4.5 0 0 0 80,61.5V67A5,5 0 0 1 75,72H33A5,5 0 0 1 28,67V61.5A4.5,4.5 0 0 0 28,52.5V47A5,5 0 0 1 33,42Z" />
+        </group>
+        <!-- 쿠폰 본체(양옆 홈) -->
         <path
             android:fillColor="#FFFFFF"
-            android:pathData="M10,26 h84 a4,4 0 0 1 4,4 v10 a8,8 0 0 0 0,16 v10 a4,4 0 0 1 -4,4 h-84 a4,4 0 0 1 -4,-4 v-10 a8,8 0 0 0 0,-16 v-10 a4,4 0 0 1 4,-4 z" />
+            android:pathData="M33,42H75A5,5 0 0 1 80,47V52.5A4.5,4.5 0 0 0 80,61.5V67A5,5 0 0 1 75,72H33A5,5 0 0 1 28,67V61.5A4.5,4.5 0 0 0 28,52.5V47A5,5 0 0 1 33,42Z" />
+        <!-- 절취선 -->
         <path
-            android:fillColor="#0A66D8"
-            android:pathData="M50,30 h8 v44 h-8 z" />
+            android:fillColor="#BFD3EE"
+            android:pathData="M50.2,45h1.6v3h-1.6z M50.2,50.5h1.6v3h-1.6z M50.2,56h1.6v3h-1.6z M50.2,61.5h1.6v3h-1.6z M50.2,67h1.6v3h-1.6z" />
+        <!-- 바코드 -->
         <path
-            android:fillColor="#0A66D8"
-            android:pathData="M24,42 h16 v6 h-16 z M24,56 h16 v6 h-16 z M68,42 h16 v6 h-16 z M68,56 h16 v6 h-16 z" />
+            android:fillColor="#123B6E"
+            android:pathData="M55,49h2v15h-2z M58,49h1v15h-1z M60,49h2.5v15h-2.5z M63.5,49h1v15h-1z M65.5,49h1.5v15h-1.5z M68,49h2.5v15h-2.5z M71.5,49h1.5v15h-1.5z" />
+        <path
+            android:fillColor="#9DB4D3"
+            android:pathData="M55,66.3h18v1.4h-18z" />
+        <!-- 리본 띠 -->
+        <path
+            android:fillColor="#FFB627"
+            android:pathData="M38,42h7v30h-7z" />
+        <!-- 리본 꼬리 -->
+        <path
+            android:fillColor="#F08C00"
+            android:pathData="M40.5,42L36,49L39,49L41.5,44Z M42.5,42L47,49L44,49L41.5,44Z" />
+        <!-- 나비매듭 -->
+        <path
+            android:fillColor="#FFB627"
+            android:pathData="M41.5,42C36,32 28,35 31.5,41C33.5,44 37.5,43.5 41.5,42Z M41.5,42C47,32 55,35 51.5,41C49.5,44 45.5,43.5 41.5,42Z" />
+        <path
+            android:fillColor="#F08C00"
+            android:pathData="M38.5,42a3,3 0 1 0 6,0a3,3 0 1 0 -6,0z" />
     </group>
 </vector>

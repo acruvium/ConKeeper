@@ -66,10 +66,12 @@ class ImageStore(private val context: Context) {
         try {
             val options = BitmapFactory.Options().apply { inSampleSize = 4 }
             val decoded = BitmapFactory.decodeFile(sourcePath, options) ?: return ""
+            // 긴 변을 THUMB_SIZE 이하로 맞추고 가로세로 비율은 유지한다.
+            val ratio = minOf(1f, THUMB_SIZE.toFloat() / maxOf(decoded.width, decoded.height))
             val scaled = Bitmap.createScaledBitmap(
                 decoded,
-                (THUMB_SIZE.coerceAtMost(decoded.width)).coerceAtLeast(1),
-                (THUMB_SIZE.coerceAtMost(decoded.height)).coerceAtLeast(1),
+                (decoded.width * ratio).toInt().coerceAtLeast(1),
+                (decoded.height * ratio).toInt().coerceAtLeast(1),
                 true,
             )
             FileOutputStream(thumbPath).use { out ->

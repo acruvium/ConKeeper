@@ -215,7 +215,8 @@ class GiftIconRepository(
         memo: String,
     ) {
         val item = giftDao.getById(id) ?: return
-        val edited = mutableSetOf<String>()
+        // 이전에 고친 필드 기록도 유지한다.
+        val edited = item.editedFields.split(",").filter { it.isNotBlank() }.toMutableSet()
         if (brand != item.brand) edited += "brand"
         if (productName != item.productName) edited += "productName"
         if (expiryEpochDay != item.expiresOn) edited += "expiresOn"

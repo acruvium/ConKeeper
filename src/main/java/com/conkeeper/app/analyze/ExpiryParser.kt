@@ -1,18 +1,20 @@
 package com.conkeeper.app.analyze
 
 import java.time.LocalDate
-import java.time.format.DateTimeParseException
+import java.time.DateTimeException
 import java.time.temporal.ChronoUnit
 
 /**
  * OCR 결과 텍스트에서 유효기간 날짜를 뽑아낸다.
- * `2027.03.15`, `2027-03-15`, `27년 3월 15일`, `~까지` 형태를 지원한다.
+ * `2027.03.15`, `2027-03-15`, `27.03.15`, `27년 3월 15일`, `3월 15일까지` 형태를 지원한다.
  */
 object ExpiryParser {
 
     private val expiryKeywords = listOf("유효기간", "사용기한", "사용기간", "교환기한", "만료", "까지")
 
     private val fullDateRegex = Regex("""(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})""")
+    /** 두 자리 연도 점 표기. 예: "~26.12.31". 앞뒤가 숫자이면(2026.12.31의 일부 등) 제외한다. */
+    private val shortDateRegex = Regex("""(?<!\d)(\d{2})\s*\.\s*(\d{1,2})\s*\.\s*(\d{1,2})(?!\d)""")
     private val koreanDateRegex = Regex("""(\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
     private val monthDayRegex = Regex("""(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
 
@@ -50,6 +52,10 @@ object ExpiryParser {
             val (y, mo, d) = m.destructured
             return toLocalDate(y.toInt(), mo.toInt(), d.toInt())
         }
+        shortDateRegex.find(line)?.let { m ->
+            val (y, mo, d) = m.destructured
+            toLocalDate(2000 + y.toInt(), mo.toInt(), d.toInt())?.let { return it }
+        }
         koreanDateRegex.find(line)?.let { m ->
             val (y, mo, d) = m.destructured
             return toLocalDate(2000 + y.toInt(), mo.toInt(), d.toInt())
@@ -74,7 +80,8 @@ object ExpiryParser {
         if (year < 2000 || year > 2100 || month !in 1..12 || day !in 1..31) return null
         return try {
             LocalDate.of(year, month, day)
-        } catch (e: DateTimeParseException) {
+        } catch (e: DateTimeException) {
+            // 2월 30일처럼 달력에 없는 날짜
             null
         }
     }

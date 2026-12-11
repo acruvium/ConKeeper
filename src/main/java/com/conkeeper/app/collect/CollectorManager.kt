@@ -18,6 +18,8 @@ import com.conkeeper.app.data.repo.RegisterResult
 import com.conkeeper.app.notify.Notifier
 import com.conkeeper.app.util.DateUtils
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /** 한 번의 동기화 결과 요약. */
 data class SyncReport(
@@ -69,7 +71,12 @@ class CollectorManager(
     private val mmsCollector = MmsCollector(context)
     private val mediaCollector = MediaStoreCollector(context)
 
-    suspend fun syncAll(): SyncReport {
+    /** 주기·지금·첫 동기화 작업이 겹쳐 같은 항목을 두 번 처리하지 않도록 한 번에 하나만 돈다. */
+    private val syncMutex = Mutex()
+
+    suspend fun syncAll(): SyncReport = syncMutex.withLock { syncAllLocked() }
+
+    private suspend fun syncAllLocked(): SyncReport {
         val config = DetectionConfig.load(context)
         val analyzer = GiftIconAnalyzer(context, config)
         val current = settings.settingsFlow.first()
@@ -144,92 +151,51 @@ class CollectorManager(
         val sourceId = MmsCollector.SOURCE_ID
         val checkpoint = checkpointDao.get(sourceId)
 
-        // 첫 실행이면 과거 범위 제한을 적용
-        val since = if (checkpoint == null && initialSince > Long.MIN_VALUE) initialSince else Long.MIN_VALUE
-
-        var lastDate = checkpoint?.lastTimestamp ?: 0L
+        // 첫 실행이면 과거 범위 제한을 시작 위치로 삼는다(조회 단계에서 걸러야 오래된 문자에 막히지 않음).
+        var lastDate = checkpoint?.lastTimestamp
+            ?: if (initialSince > Long.MIN_VALUE) initialSince else 0L
         var lastId = checkpoint?.lastRowId ?: 0L
         var imported = checkpoint?.importedCount ?: 0
         var batchCount = 0
 
         while (batchCount < MAX_BATCHES_PER_RUN) {
-            val candidates = mmsCollector.fetchAfter(lastDate, lastId, BATCH_SIZE)
-                .filter { it.date >= since }
-            if (candidates.isEmpty()) break
+            val batch = mmsCollector.fetchAfter(lastDate, lastId, BATCH_SIZE)
+            val scannedUpTo = batch.lastScanned ?: break
             batchCount++
 
-            var lastCandidate: MmsImageCandidate? = null
+            // 다시 시도할 실패 항목이 생기면 그 앞까지만 체크포인트를 옮긴다.
+            var pendingRetry = false
+            var lastDone: MmsImageCandidate? = null
+            val registeredBefore = result.registered
 
-            for (candidate in candidates) {
-                val key = "${candidate.messageId}:${candidate.partId}"
-                if (processedDao.exists(sourceId, key) > 0) {
-                    lastCandidate = candidate
-                    continue
-                }
-
-                val bytes = mmsCollector.readPartBytes(candidate.partId)
-                if (bytes == null || bytes.isEmpty()) {
-                    recordFailure(sourceId, key, null, result)
-                    lastCandidate = candidate
-                    continue
-                }
-
-                val stored = imageStore.storeBytes(bytes, "mms${candidate.messageId}")
-                val sender = mmsCollector.findSender(candidate.messageId)
-
-                val analysis = try {
-                    analyzer.analyze(stored.imagePath, candidate.body, sender)
-                } catch (e: Exception) {
-                    recordFailure(sourceId, key, stored, result)
-                    lastCandidate = candidate
-                    continue
-                }
-
-                when (analysis.decision) {
-                    AnalysisResult.Decision.AUTO -> {
-                        val outcome = giftRepo.register(
-                            analysis = analysis,
-                            stored = stored,
-                            sourceType = "mms",
-                            sourceRef = "메시지 ${candidate.messageId}",
-                            receivedAt = candidate.date,
-                        )
-                        when (outcome.result) {
-                            RegisterResult.REGISTERED -> {
-                                result.registered++
-                                imported++
-                                outcome.id?.let { db.giftIconDao().getById(it) }?.let { result.registeredItems += it }
-                            }
-                            RegisterResult.MERGED -> result.merged++
-                            RegisterResult.DUPLICATE -> result.duplicates++
-                        }
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "registered", analysis.score)
-                    }
-                    AnalysisResult.Decision.REVIEW -> {
-                        giftRepo.register(
-                            analysis = analysis,
-                            stored = stored,
-                            sourceType = "mms",
-                            sourceRef = "메시지 ${candidate.messageId}",
-                            receivedAt = candidate.date,
-                        )
-                        result.candidates++
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "candidate", analysis.score)
-                    }
-                    AnalysisResult.Decision.REJECT -> {
-                        // 기프티콘이 아니라고 판정한 항목도 "처리됨"으로 기록해 다시 검사하지 않는다.
-                        imageStore.deleteImages(stored.imagePath, stored.thumbPath)
-                        result.rejected++
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "rejected", analysis.score)
-                    }
-                }
-                lastCandidate = candidate
+            for (candidate in batch.candidates) {
+                val done = processItem(
+                    analyzer = analyzer,
+                    sourceId = sourceId,
+                    key = "${candidate.messageId}:${candidate.partId}",
+                    idHint = "mms${candidate.messageId}",
+                    sourceType = "mms",
+                    sourceRef = "메시지 ${candidate.messageId}",
+                    receivedAt = candidate.date,
+                    mmsBody = candidate.body,
+                    readBytes = { mmsCollector.readPartBytes(candidate.partId) },
+                    findSender = { mmsCollector.findSender(candidate.messageId) },
+                    result = result,
+                )
+                if (!done) pendingRetry = true
+                if (!pendingRetry) lastDone = candidate
             }
+            imported += result.registered - registeredBefore
 
-            // 묶음이 성공한 뒤에야 체크포인트를 앞으로 옮긴다.
-            lastCandidate?.let {
-                lastDate = it.date
-                lastId = it.messageId
+            if (pendingRetry) {
+                lastDone?.let {
+                    lastDate = it.date
+                    lastId = it.messageId
+                }
+            } else {
+                // 이미지가 없는 메시지까지 훑은 위치로 옮긴다.
+                lastDate = scannedUpTo.first
+                lastId = scannedUpTo.second
             }
             checkpointDao.upsert(
                 SyncCheckpoint(
@@ -242,7 +208,7 @@ class CollectorManager(
                     importedCount = imported,
                 )
             )
-            if (candidates.size < BATCH_SIZE) break
+            if (pendingRetry || !batch.hasMore) break
         }
         return result
     }
@@ -267,81 +233,38 @@ class CollectorManager(
             if (candidates.isEmpty()) break
             batchCount++
 
-            var lastCandidate: MediaImageCandidate? = null
+            var pendingRetry = false
+            var lastDone: MediaImageCandidate? = null
+            val registeredBefore = result.registered
 
             for (candidate in candidates) {
-                val key = candidate.mediaId.toString()
-                if (processedDao.exists(sourceId, key) > 0) {
-                    lastCandidate = candidate
-                    continue
-                }
-
-                val bytes = mediaCollector.readBytes(candidate)
-                if (bytes == null || bytes.isEmpty()) {
-                    recordFailure(sourceId, key, null, result)
-                    lastCandidate = candidate
-                    continue
-                }
-
-                val stored = imageStore.storeBytes(bytes, "media${candidate.mediaId}")
-
-                val analysis = try {
-                    analyzer.analyze(stored.imagePath)
-                } catch (e: Exception) {
-                    recordFailure(sourceId, key, stored, result)
-                    lastCandidate = candidate
-                    continue
-                }
-
-                when (analysis.decision) {
-                    AnalysisResult.Decision.AUTO -> {
-                        val outcome = giftRepo.register(
-                            analysis = analysis,
-                            stored = stored,
-                            sourceType = sourceId,
-                            sourceRef = folderPath,
-                            receivedAt = candidate.dateAdded,
-                        )
-                        when (outcome.result) {
-                            RegisterResult.REGISTERED -> {
-                                result.registered++
-                                imported++
-                                outcome.id?.let { db.giftIconDao().getById(it) }?.let { result.registeredItems += it }
-                            }
-                            RegisterResult.MERGED -> result.merged++
-                            RegisterResult.DUPLICATE -> result.duplicates++
-                        }
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "registered", analysis.score)
-                    }
-                    AnalysisResult.Decision.REVIEW -> {
-                        giftRepo.register(
-                            analysis = analysis,
-                            stored = stored,
-                            sourceType = sourceId,
-                            sourceRef = folderPath,
-                            receivedAt = candidate.dateAdded,
-                        )
-                        result.candidates++
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "candidate", analysis.score)
-                    }
-                    AnalysisResult.Decision.REJECT -> {
-                        imageStore.deleteImages(stored.imagePath, stored.thumbPath)
-                        result.rejected++
-                        giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "rejected", analysis.score)
-                    }
-                }
-                lastCandidate = candidate
+                val done = processItem(
+                    analyzer = analyzer,
+                    sourceId = sourceId,
+                    key = candidate.mediaId.toString(),
+                    idHint = "media${candidate.mediaId}",
+                    sourceType = sourceId,
+                    sourceRef = folderPath,
+                    receivedAt = candidate.dateAdded,
+                    mmsBody = null,
+                    readBytes = { mediaCollector.readBytes(candidate) },
+                    findSender = { null },
+                    result = result,
+                )
+                if (!done) pendingRetry = true
+                if (!pendingRetry) lastDone = candidate
             }
+            imported += result.registered - registeredBefore
 
             // 세대 번호가 지원되면 세대+ID, 아니면 추가 시각(_ID) 기준 체크포인트를 남긴다.
-            lastCandidate?.let {
+            lastDone?.let {
                 lastGeneration = it.generation
                 lastRowId = it.mediaId
             }
             checkpointDao.upsert(
                 SyncCheckpoint(
                     sourceId = sourceId,
-                    lastTimestamp = lastCandidate?.dateAdded ?: checkpoint?.lastTimestamp ?: 0L,
+                    lastTimestamp = lastDone?.dateAdded ?: checkpoint?.lastTimestamp ?: 0L,
                     lastRowId = lastRowId,
                     lastGeneration = lastGeneration,
                     lastRunAt = DateUtils.nowMillis(),
@@ -349,29 +272,98 @@ class CollectorManager(
                     importedCount = imported,
                 )
             )
-            if (candidates.size < BATCH_SIZE) break
+            if (pendingRetry || candidates.size < BATCH_SIZE) break
         }
         return result
     }
 
     /**
-     * 읽기·인식 실패 기록. 실패 횟수를 누적하고, [RETRY_LIMIT]번이 넘으면
+     * 원본 항목 하나를 읽고 → 저장하고 → 판별해서 등록/확인함/제외로 나눈다.
+     * @return 처리가 끝났으면 true, 실패해서 다음 실행에서 다시 시도해야 하면 false
+     */
+    private suspend fun processItem(
+        analyzer: GiftIconAnalyzer,
+        sourceId: String,
+        key: String,
+        idHint: String,
+        sourceType: String,
+        sourceRef: String,
+        receivedAt: Long,
+        mmsBody: String?,
+        readBytes: suspend () -> ByteArray?,
+        findSender: suspend () -> String?,
+        result: SourceSyncResult,
+    ): Boolean {
+        // 이미 끝난 항목은 건너뛴다. 실패 기록은 재시도 한도 전까지 다시 시도한다.
+        val previous = processedDao.find(sourceId, key)
+        if (previous != null && (previous.result != "failed" || previous.retryCount >= RETRY_LIMIT)) {
+            return true
+        }
+
+        val bytes = readBytes()
+        if (bytes == null || bytes.isEmpty()) {
+            return !recordFailure(sourceId, key, null, sourceType, sourceRef, receivedAt, result)
+        }
+
+        val stored = imageStore.storeBytes(bytes, idHint)
+        val analysis = try {
+            analyzer.analyze(stored.imagePath, mmsBody, findSender())
+        } catch (e: Exception) {
+            return !recordFailure(sourceId, key, stored, sourceType, sourceRef, receivedAt, result)
+        }
+
+        when (analysis.decision) {
+            AnalysisResult.Decision.AUTO -> {
+                val outcome = giftRepo.register(analysis, stored, sourceType, sourceRef, receivedAt)
+                when (outcome.result) {
+                    RegisterResult.REGISTERED -> {
+                        result.registered++
+                        outcome.id?.let { db.giftIconDao().getById(it) }?.let { result.registeredItems += it }
+                    }
+                    RegisterResult.MERGED -> result.merged++
+                    RegisterResult.DUPLICATE -> result.duplicates++
+                }
+                giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "registered", analysis.score)
+            }
+            AnalysisResult.Decision.REVIEW -> {
+                giftRepo.register(analysis, stored, sourceType, sourceRef, receivedAt)
+                result.candidates++
+                giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "candidate", analysis.score)
+            }
+            AnalysisResult.Decision.REJECT -> {
+                // 기프티콘이 아니라고 판정한 항목도 "처리됨"으로 기록해 다시 검사하지 않는다.
+                imageStore.deleteImages(stored.imagePath, stored.thumbPath)
+                result.rejected++
+                giftRepo.recordProcessed(sourceId, key, stored.contentHash, stored.dhash, "rejected", analysis.score)
+            }
+        }
+        return true
+    }
+
+    /**
+     * 읽기·인식 실패 기록. 실패 횟수를 누적하고, [RETRY_LIMIT]번째 실패이면
      * 확인함 탭에 "수동 확인" 후보로 올린다(명세서: 3회 실패 시 수동 확인).
+     * @return 다음 실행에서 다시 시도해야 하면 true
      */
     private suspend fun recordFailure(
         sourceId: String,
         key: String,
         stored: StoredImage?,
+        sourceType: String,
+        sourceRef: String,
+        receivedAt: Long,
         result: SourceSyncResult,
-    ) {
+    ): Boolean {
         val retries = processedDao.getRetryCount(sourceId, key) + 1
+        val giveUp = retries >= RETRY_LIMIT
+        val demote = giveUp && stored != null
         processedDao.upsert(
             ProcessedItem(
                 sourceId = sourceId,
                 sourceKey = key,
                 contentHash = stored?.contentHash,
                 dhash = stored?.dhash ?: 0L,
-                result = "failed",
+                result = if (demote) "candidate" else "failed",
                 score = 0,
                 retryCount = retries,
                 processedAt = DateUtils.nowMillis(),
@@ -379,7 +371,7 @@ class CollectorManager(
         )
         result.failed++
 
-        if (stored != null && retries >= RETRY_LIMIT) {
+        if (giveUp && stored != null) {
             val fallback = AnalysisResult(
                 score = 0,
                 decision = AnalysisResult.Decision.REVIEW,
@@ -391,15 +383,13 @@ class CollectorManager(
                 amount = null,
                 reasons = emptyList(),
             )
-            giftRepo.register(
-                analysis = fallback,
-                stored = stored,
-                sourceType = if (sourceId.startsWith("media:")) sourceId else "mms",
-                sourceRef = sourceId,
-                receivedAt = DateUtils.nowMillis(),
-            )
+            giftRepo.register(fallback, stored, sourceType, sourceRef, receivedAt)
             result.candidates++
+        } else if (stored != null) {
+            // 다음 실행에서 다시 저장하므로 이번 복사본은 지운다.
+            imageStore.deleteImages(stored.imagePath, stored.thumbPath)
         }
+        return !giveUp
     }
 
     private fun SourceSyncResult.toReport() =
