@@ -1,0 +1,493 @@
+package com.conkeeper.app.ui.detail
+
+import android.graphics.Bitmap
+import android.graphics.Color as AndroidColor
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import com.conkeeper.app.analyze.ExpiryParser
+import java.text.DecimalFormat
+import kotlinx.coroutines.delay
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.AssistChip
+import androidx.compose.material3.Button
+import androidx.compose.material3.Card
+import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.TopAppBar
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import coil.compose.AsyncImage
+import com.conkeeper.app.ConKeeperApp
+import com.conkeeper.app.data.local.GiftIcon
+import com.conkeeper.app.ui.common.statusLabel
+import com.conkeeper.app.ui.theme.ExpiringOrange
+import com.conkeeper.app.util.DateUtils
+import com.google.zxing.BarcodeFormat
+import com.google.zxing.MultiFormatWriter
+import java.io.File
+import kotlinx.coroutines.launch
+
+/** 바코드 문자열 → ZXing 포맷. 알 수 없으면 CODE_128로 그린다. */
+private fun toBarcodeFormat(formatName: String?): BarcodeFormat = when (formatName?.uppercase()) {
+    "QR_CODE", "QR" -> BarcodeFormat.QR_CODE
+    "EAN_13", "EAN13" -> BarcodeFormat.EAN_13
+    "ITF" -> BarcodeFormat.ITF
+    "PDF_417", "PDF417" -> BarcodeFormat.PDF_417
+    else -> BarcodeFormat.CODE_128
+}
+
+/** ZXing 비트맵을 안드로이드 비트맵으로 변환. */
+private fun toAndroidBitmap(matrix: com.google.zxing.common.BitMatrix): Bitmap {
+    val width = matrix.width
+    val height = matrix.height
+    val pixels = IntArray(width * height)
+    for (y in 0 until height) {
+        for (x in 0 until width) {
+            pixels[y * width + x] = if (matrix.get(x, y)) AndroidColor.BLACK else AndroidColor.WHITE
+        }
+    }
+    val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+    bmp.setPixels(pixels, 0, width, 0, 0, width, height)
+    return bmp
+}
+
+private fun sourceLabel(sourceType: String): String = when {
+    sourceType == "mms" -> "문자(MMS)"
+    sourceType.startsWith("media:") -> "갤러리 (${sourceType.removePrefix("media:")})"
+    sourceType == "share" -> "공유하기"
+    else -> "직접 추가"
+}
+
+/** 상세 화면: 이미지·바코드 큰 보기, 정보 수정, 상태 변경, 삭제. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun DetailScreen(id: Long, onBack: () -> Unit) {
+    val app = LocalContext.current.applicationContext as ConKeeperApp
+    val scope = rememberCoroutineScope()
+    val item by app.giftIconRepository.observeById(id)
+        .collectAsStateWithLifecycle(initialValue = null)
+
+    var showDeleteDialog by remember { mutableStateOf(false) }
+
+    val current = item
+    if (current == null) {
+        // 삭제되었거나 항목 없음 → 종료
+        LaunchedEffect(Unit) { onBack() }
+        return
+    }
+
+    Scaffold(
+        topBar = {
+            TopAppBar(
+                title = { Text(current.productName.ifBlank { "기프티콘" }, maxLines = 1) },
+                navigationIcon = {
+                    IconButton(onClick = onBack) {
+                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "뒤로")
+                    }
+                },
+            )
+        },
+    ) { padding ->
+        Column(
+            modifier = Modifier
+                .padding(padding)
+                .fillMaxSize()
+                .verticalScroll(rememberScrollState())
+                .padding(bottom = 24.dp),
+        ) {
+            DetailImage(current)
+            DetailStatusRow(current)
+            BarcodeView(current)
+            EditForm(current) { fields ->
+                scope.launch {
+                    app.giftIconRepository.updateFields(
+                        id = current.id,
+                        brand = fields.brand,
+                        productName = fields.productName,
+                        expiryEpochDay = fields.expiryEpochDay,
+                        amount = fields.amount,
+                        memo = fields.memo,
+                    )
+                }
+            }
+            DetailActions(current, onDeleteClick = { showDeleteDialog = true })
+            SourceCard(current)
+        }
+    }
+
+    if (showDeleteDialog) {
+        AlertDialog(
+            onDismissRequest = { showDeleteDialog = false },
+            title = { Text("이 기프티콘을 삭제할까요?") },
+            text = { Text("이미지와 정보가 함께 삭제됩니다. 되돌릴 수 없어요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeleteDialog = false
+                    scope.launch {
+                        app.giftIconRepository.delete(current.id)
+                        onBack()
+                    }
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteDialog = false }) { Text("취소") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InfoLine(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.width(72.dp),
+        )
+        Text(value, style = MaterialTheme.typography.labelMedium)
+    }
+}
+
+/** 원본 이미지를 크게 보여준다. */
+@Composable
+private fun DetailImage(item: GiftIcon) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(280.dp)
+            .background(MaterialTheme.colorScheme.surfaceVariant),
+        contentAlignment = Alignment.Center,
+    ) {
+        val path = item.imagePath
+        if (path != null && File(path).exists()) {
+            AsyncImage(
+                model = File(path),
+                contentDescription = "기프티콘 이미지",
+                contentScale = ContentScale.Fit,
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Text("이미지가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+/** 상태 칩 + 만료일/D-day. */
+@Composable
+private fun DetailStatusRow(item: GiftIcon) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        AssistChip(onClick = {}, label = { Text(statusLabel(item.status)) })
+        if (item.expiresOn != null) {
+            val days = DateUtils.daysUntil(item.expiresOn)
+            AssistChip(
+                onClick = {},
+                label = {
+                    Text("${DateUtils.formatDDay(item.expiresOn)} · ${DateUtils.formatEpochDay(item.expiresOn)}")
+                },
+            )
+            if (days in 0..30 && item.status == GiftIcon.STATUS_AVAILABLE) {
+                Text(
+                    if (days == 0L) "오늘 만료!" else "곧 만료돼요",
+                    color = ExpiringOrange,
+                    style = MaterialTheme.typography.labelLarge,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+    }
+}
+
+/** 사용 완료 / 사용 가능 전환 + 삭제 버튼. */
+@Composable
+private fun DetailActions(item: GiftIcon, onDeleteClick: () -> Unit) {
+    val app = LocalContext.current.applicationContext as ConKeeperApp
+    val scope = rememberCoroutineScope()
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        if (item.status == GiftIcon.STATUS_AVAILABLE) {
+            Button(
+                onClick = { scope.launch { app.giftIconRepository.markUsed(item.id) } },
+                modifier = Modifier.weight(1f),
+            ) { Text("사용 완료로 표시") }
+        } else {
+            OutlinedButton(
+                onClick = { scope.launch { app.giftIconRepository.markAvailable(item.id) } },
+                modifier = Modifier.weight(1f),
+            ) { Text("사용 가능으로") }
+        }
+        OutlinedButton(
+            onClick = onDeleteClick,
+            modifier = Modifier.weight(1f),
+        ) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** 출처/등록 메타데이터 카드. */
+@Composable
+private fun SourceCard(item: GiftIcon) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            InfoLine("출처", sourceLabel(item.sourceType))
+            item.sourceRef?.takeIf { it.isNotBlank() }?.let { InfoLine("원본 참조", it) }
+            item.receivedAt?.let { InfoLine("수신 시각", DateUtils.formatTimestamp(it)) }
+            InfoLine("등록 시각", DateUtils.formatTimestamp(item.registeredAt))
+            InfoLine("판정 점수", "${item.score}점")
+        }
+    }
+}
+
+/** 바코드/QR을 ZXing으로 다시 그려서 보여준다. */
+@Composable
+private fun BarcodeView(item: GiftIcon) {
+    val value = item.barcodeValue
+    if (value.isNullOrBlank()) return
+
+    val bitmap = remember(value, item.barcodeFormat) {
+        runCatching {
+            val format = toBarcodeFormat(item.barcodeFormat)
+            val isQr = format == BarcodeFormat.QR_CODE
+            val matrix = MultiFormatWriter().encode(
+                value, format,
+                if (isQr) 320 else 560,
+                if (isQr) 320 else 140,
+            )
+            toAndroidBitmap(matrix)
+        }.getOrNull()
+    }
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(16.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            if (bitmap != null) {
+                Image(
+                    bitmap = bitmap.asImageBitmap(),
+                    contentDescription = "바코드",
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(150.dp),
+                    contentScale = ContentScale.Fit,
+                )
+            } else {
+                Text("바코드를 그릴 수 없어요", style = MaterialTheme.typography.bodySmall)
+            }
+            Spacer(Modifier.size(8.dp))
+            Text(
+                value,
+                style = MaterialTheme.typography.bodyMedium,
+                fontWeight = FontWeight.Medium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            if (!item.barcodeFormat.isNullOrBlank()) {
+                Text(
+                    item.barcodeFormat,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}
+
+/** 수정 가능한 정보 모음. */
+data class DetailFields(
+    val brand: String,
+    val productName: String,
+    val expiryEpochDay: Long?,
+    val amount: Long?,
+    val memo: String,
+)
+
+/** 기프티콘 정보 수정 폼. AI가 추론한 필드는 '수정됨' 배지로 표시. */
+@Composable
+private fun EditForm(item: GiftIcon, onSave: (DetailFields) -> Unit) {
+    var brand by remember(item.id) { mutableStateOf(item.brand) }
+    var product by remember(item.id) { mutableStateOf(item.productName) }
+    var expiryText by remember(item.id) {
+        mutableStateOf(item.expiresOn?.let { DateUtils.formatEpochDay(it) } ?: "")
+    }
+    var amountText by remember(item.id) {
+        mutableStateOf(item.amount?.let { DecimalFormat("#,##0").format(it) } ?: "")
+    }
+    var memo by remember(item.id) { mutableStateOf(item.memo) }
+    var showSaved by remember { mutableStateOf(false) }
+
+    LaunchedEffect(showSaved) {
+        if (showSaved) {
+            delay(1500)
+            showSaved = false
+        }
+    }
+
+    val editedFields = item.editedFields.split(",").filter { it.isNotBlank() }.toSet()
+
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(16.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                "정보 수정",
+                style = MaterialTheme.typography.titleMedium,
+                fontWeight = FontWeight.Bold,
+            )
+            Spacer(Modifier.size(8.dp))
+            OutlinedTextField(
+                value = brand,
+                onValueChange = { brand = it },
+                label = { Text("브랜드") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.size(8.dp))
+            OutlinedTextField(
+                value = product,
+                onValueChange = { product = it },
+                label = { Text("상품명") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.size(8.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedTextField(
+                    value = expiryText,
+                    onValueChange = { expiryText = it },
+                    label = { Text("유효기간") },
+                    placeholder = { Text("예: 2027.03.15") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                OutlinedTextField(
+                    value = amountText,
+                    onValueChange = { amountText = it },
+                    label = { Text("금액(원)") },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Spacer(Modifier.size(8.dp))
+            OutlinedTextField(
+                value = memo,
+                onValueChange = { memo = it },
+                label = { Text("메모") },
+                minLines = 2,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.size(8.dp))
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Button(
+                    onClick = {
+                        onSave(
+                            DetailFields(
+                                brand = brand.trim(),
+                                productName = product.trim(),
+                                expiryEpochDay = ExpiryParser.parse(expiryText),
+                                amount = amountText.filter { it.isDigit() }.toLongOrNull(),
+                                memo = memo.trim(),
+                            ),
+                        )
+                        showSaved = true
+                    },
+                ) { Text("저장") }
+                if (showSaved) {
+                    Text(
+                        "저장했어요",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = ExpiringOrange,
+                    )
+                }
+            }
+            val editedLabels = buildList {
+                if ("brand" in editedFields) add("브랜드")
+                if ("productName" in editedFields) add("상품명")
+                if ("expiresOn" in editedFields) add("유효기간")
+                if ("amount" in editedFields) add("금액")
+            }
+            if (editedLabels.isNotEmpty()) {
+                Text(
+                    "직접 수정한 항목: ${editedLabels.joinToString(", ")}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}

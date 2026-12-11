@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 기프티콘(선물 티켓) 모양foreground -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <group
+        android:scaleX="0.5"
+        android:scaleY="0.5"
+        android:translateX="27"
+        android:translateY="27">
+        <path
+            android:fillColor="#FFFFFF"
+            android:pathData="M10,26 h84 a4,4 0 0 1 4,4 v10 a8,8 0 0 0 0,16 v10 a4,4 0 0 1 -4,4 h-84 a4,4 0 0 1 -4,-4 v-10 a8,8 0 0 0 0,-16 v-10 a4,4 0 0 1 4,-4 z" />
+        <path
+            android:fillColor="#0A66D8"
+            android:pathData="M50,30 h8 v44 h-8 z" />
+        <path
+            android:fillColor="#0A66D8"
+            android:pathData="M24,42 h16 v6 h-16 z M24,56 h16 v6 h-16 z M68,42 h16 v6 h-16 z M68,56 h16 v6 h-16 z" />
+    </group>
+</vector>

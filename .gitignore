@@ -1,0 +1,13 @@
+.gradle/
+build/
+apk/
+local.properties
+.idea/
+*.iml
+.kotlin/
+
+# 소스 코드와 README만 공개 — 문서·에셋·로그는 로컬만 관리
+/개발일지.md
+/콘지기 명세서.md
+/캔버스 원본/
+build-*.log

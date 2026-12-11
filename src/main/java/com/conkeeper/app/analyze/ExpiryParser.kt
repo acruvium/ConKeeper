@@ -1,0 +1,81 @@
+package com.conkeeper.app.analyze
+
+import java.time.LocalDate
+import java.time.format.DateTimeParseException
+import java.time.temporal.ChronoUnit
+
+/**
+ * OCR 결과 텍스트에서 유효기간 날짜를 뽑아낸다.
+ * `2027.03.15`, `2027-03-15`, `27년 3월 15일`, `~까지` 형태를 지원한다.
+ */
+object ExpiryParser {
+
+    private val expiryKeywords = listOf("유효기간", "사용기한", "사용기간", "교환기한", "만료", "까지")
+
+    private val fullDateRegex = Regex("""(20\d{2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{1,2})""")
+    private val koreanDateRegex = Regex("""(\d{2})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
+    private val monthDayRegex = Regex("""(\d{1,2})\s*월\s*(\d{1,2})\s*일""")
+
+    /**
+     * 텍스트에서 유효기간 날짜를 추출한다. 못 찾으면 null.
+     * @return epoch day
+     */
+    fun parse(text: String, today: LocalDate = LocalDate.now()): Long? {
+        val candidates = mutableListOf<LocalDate>()
+
+        // 1) "유효기간" 등 키워드가 있는 줄과 그 다음 줄에서 우선 추출
+        val lines = text.lines()
+        for ((index, line) in lines.withIndex()) {
+            if (expiryKeywords.any { line.contains(it) }) {
+                extractFromLine(line, today)?.let { candidates += it }
+                if (index + 1 < lines.size) {
+                    extractFromLine(lines[index + 1], today)?.let { candidates += it }
+                }
+            }
+        }
+
+        // 2) 키워드와 무관하게 전체 텍스트에서도 추출
+        extractFromLine(text, today)?.let { candidates += it }
+
+        if (candidates.isEmpty()) return null
+
+        // 오늘 기준 미래 날짜를 우선하고, 없으면 가장 최근 과거 날짜를 쓴다.
+        val future = candidates.filter { !it.isBefore(today) }
+        val chosen = future.maxOrNull() ?: candidates.maxOrNull() ?: return null
+        return chosen.toEpochDay()
+    }
+
+    private fun extractFromLine(line: String, today: LocalDate): LocalDate? {
+        fullDateRegex.find(line)?.let { m ->
+            val (y, mo, d) = m.destructured
+            return toLocalDate(y.toInt(), mo.toInt(), d.toInt())
+        }
+        koreanDateRegex.find(line)?.let { m ->
+            val (y, mo, d) = m.destructured
+            return toLocalDate(2000 + y.toInt(), mo.toInt(), d.toInt())
+        }
+        monthDayRegex.find(line)?.let { m ->
+            val (mo, d) = m.destructured
+            val month = mo.toInt()
+            val day = d.toInt()
+            if (month in 1..12 && day in 1..31) {
+                // 연도 없는 형태: 이미 지난 날짜면 내년으로 간주한다.
+                val thisYear = runCatching { LocalDate.of(today.year, month, day) }.getOrNull()
+                if (thisYear != null && thisYear.isBefore(today)) {
+                    return runCatching { LocalDate.of(today.year + 1, month, day) }.getOrNull()
+                }
+                return thisYear
+            }
+        }
+        return null
+    }
+
+    private fun toLocalDate(year: Int, month: Int, day: Int): LocalDate? {
+        if (year < 2000 || year > 2100 || month !in 1..12 || day !in 1..31) return null
+        return try {
+            LocalDate.of(year, month, day)
+        } catch (e: DateTimeParseException) {
+            null
+        }
+    }
+}

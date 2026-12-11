@@ -1,0 +1,132 @@
+package com.conkeeper.app.ui.settings
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Card
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import com.conkeeper.app.BuildConfig
+import com.conkeeper.app.ConKeeperApp
+import com.conkeeper.app.ui.theme.BrandBlue
+import com.conkeeper.app.work.WorkerScheduler
+import kotlinx.coroutines.launch
+
+private val intervalOptions = listOf(1L, 3L, 6L, 12L, 24L)
+private val notifyOptions = listOf("30" to "30일 전", "7" to "7일 전", "1" to "1일 전", "0" to "당일")
+
+/** 설정 화면: 자동 갱신 주기, 만료 알림 시점, 정보. */
+@Composable
+fun SettingsScreen() {
+    val app = LocalContext.current.applicationContext as ConKeeperApp
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val settings by app.settingsStore.settingsFlow.collectAsState(initial = null)
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        // 자동 갱신 주기
+        Card(shape = MaterialTheme.shapes.large) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    "자동 갱신 주기",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "이 주기로 문자·사진함에서 새 기프티콘을 찾아봐요.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    intervalOptions.forEach { hours ->
+                        FilterChip(
+                            selected = settings?.intervalHours == hours,
+                            onClick = {
+                                scope.launch {
+                                    app.settingsStore.setIntervalHours(hours)
+                                }
+                                WorkerScheduler.rescheduleSync(context, hours)
+                            },
+                            label = { Text("${hours}시간") },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 만료 알림 시점
+        Card(shape = MaterialTheme.shapes.large) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    "만료 알림 받기",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    "유효기간이 다가오면 알려드려요. 여러 시점 선택 가능.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+                Spacer(Modifier.size(12.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    notifyOptions.forEach { (key, label) ->
+                        val selected = settings?.notifyDays?.contains(key) == true
+                        FilterChip(
+                            selected = selected,
+                            onClick = {
+                                val current = settings?.notifyDays ?: emptySet()
+                                val updated =
+                                    if (selected) current - key else current + key
+                                scope.launch {
+                                    app.settingsStore.setNotifyDays(updated)
+                                }
+                            },
+                            label = { Text(label) },
+                        )
+                    }
+                }
+            }
+        }
+
+        // 앱 정보
+        Card(shape = MaterialTheme.shapes.large) {
+            Column(modifier = Modifier.padding(16.dp)) {
+                Text(
+                    "콘지기",
+                    style = MaterialTheme.typography.titleMedium,
+                    fontWeight = FontWeight.Bold,
+                    color = BrandBlue,
+                )
+                Text(
+                    "모바일에서 동작 — 기프티콘은 폰 밖으로 나가지 않아요.\n" +
+                        "버전 ${BuildConfig.VERSION_NAME}",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+    }
+}

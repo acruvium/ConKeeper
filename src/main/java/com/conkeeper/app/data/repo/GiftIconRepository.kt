@@ -1,0 +1,258 @@
+package com.conkeeper.app.data.repo
+
+import android.content.Context
+import android.net.Uri
+import com.conkeeper.app.analyze.AnalysisResult
+import com.conkeeper.app.analyze.ExpiryParser
+import com.conkeeper.app.analyze.GiftIconAnalyzer
+import com.conkeeper.app.collect.ImageStore
+import com.conkeeper.app.collect.StoredImage
+import com.conkeeper.app.data.local.AppDatabase
+import com.conkeeper.app.data.local.GiftIcon
+import com.conkeeper.app.data.local.ProcessedItem
+import com.conkeeper.app.data.local.SourceCount
+import com.conkeeper.app.data.local.VaultSummary
+import com.conkeeper.app.util.DateUtils
+import kotlinx.coroutines.flow.Flow
+import java.io.File
+
+/** 등록 결과. */
+enum class RegisterResult { REGISTERED, MERGED, DUPLICATE }
+
+/** 등록 호출 결과. REGISTERED면 새 항목 id, MERGED면 기존 항목 id. */
+data class RegisterOutcome(val result: RegisterResult, val id: Long? = null)
+
+/**
+ * 기프티콘 데이터 저장소.
+ * 중복 제거(바코드 → 내용 해시 → 지각 해시 순)와 등록·수정·삭제를 담당한다.
+ */
+class GiftIconRepository(
+    private val context: Context,
+    private val db: AppDatabase,
+    private val imageStore: ImageStore,
+) {
+    private val giftDao = db.giftIconDao()
+    private val processedDao = db.processedItemDao()
+
+    fun observeVault(statusFilter: Int, query: String): Flow<List<GiftIcon>> =
+        giftDao.observeList(statusFilter, query.trim())
+
+    fun observeSummary(): Flow<VaultSummary> =
+        giftDao.observeSummary(DateUtils.todayEpochDay() + 30)
+
+    fun observeReviewItems(): Flow<List<GiftIcon>> = giftDao.observeReviewItems()
+    fun observeReviewCount(): Flow<Int> = giftDao.observeReviewCount()
+    fun observeSourceCounts(): Flow<List<SourceCount>> = giftDao.observeSourceCounts()
+
+    fun observeById(id: Long): Flow<GiftIcon?> = giftDao.observeById(id)
+
+    suspend fun getById(id: Long): GiftIcon? = giftDao.getById(id)
+
+    /**
+     * 분석 결과를 등록한다.
+     * 1) 바코드 번호가 같으면 같은 기프티콘으로 보고 합친다(해상도 더 높은 이미지 유지).
+     * 2) 바코드가 없으면 파일 해시로, 해시가 다르면 지각 해시로 비교한다.
+     * @param manual 공유하기·직접 추가처럼 사용자 의도가 분명한 입력이면 true. 확인함행에 올리지 않는다.
+     */
+    suspend fun register(
+        analysis: AnalysisResult,
+        stored: StoredImage,
+        sourceType: String,
+        sourceRef: String?,
+        receivedAt: Long?,
+        manual: Boolean = false,
+    ): RegisterOutcome {
+        // 바코드 중복 확인
+        val barcodeValue = analysis.barcode?.value
+        if (!barcodeValue.isNullOrBlank()) {
+            val existing = giftDao.findByBarcode(barcodeValue)
+            if (existing != null) {
+                mergeImage(existing, stored)
+                return RegisterOutcome(RegisterResult.MERGED, existing.id)
+            }
+        }
+
+        // 내용 해시 중복 확인(이미 등록/후보로 처리된 적 있는 그림)
+        val byHash = processedDao.findByContentHash(stored.contentHash)
+        if (byHash != null && byHash.result != "failed") {
+            imageStore.deleteImages(stored.imagePath, stored.thumbPath)
+            return RegisterOutcome(RegisterResult.DUPLICATE)
+        }
+
+        // 지각 해시 중복 확인(크기만 다른 같은 그림)
+        if (stored.dhash != 0L) {
+            val byDhash = processedDao.findByDhash(stored.dhash)
+            if (byDhash != null && byDhash.result != "failed") {
+                imageStore.deleteImages(stored.imagePath, stored.thumbPath)
+                return RegisterOutcome(RegisterResult.DUPLICATE)
+            }
+        }
+
+        val needsReview = !manual && analysis.decision == AnalysisResult.Decision.REVIEW
+        val id = giftDao.insert(
+            GiftIcon(
+                brand = analysis.brand ?: "미분류",
+                productName = analysis.productName ?: "",
+                barcodeValue = barcodeValue,
+                barcodeFormat = analysis.barcode?.formatName,
+                expiresOn = analysis.expiryEpochDay,
+                amount = analysis.amount,
+                status = GiftIcon.STATUS_AVAILABLE,
+                imagePath = stored.imagePath,
+                thumbPath = stored.thumbPath,
+                sourceType = sourceType,
+                sourceRef = sourceRef,
+                receivedAt = receivedAt,
+                registeredAt = DateUtils.nowMillis(),
+                usedAt = null,
+                memo = "",
+                needsReview = needsReview,
+                editedFields = "",
+                score = analysis.score,
+            )
+        )
+        return RegisterOutcome(RegisterResult.REGISTERED, id)
+    }
+
+    /** 같은 바코드의 기존 항목에 이미지를 합친다. 파일 크기가 더 큰(해상도가 높은) 것을 남긴다. */
+    private suspend fun mergeImage(existing: GiftIcon, stored: StoredImage) {
+        val existingFile = existing.imagePath?.let { File(it) }
+        val newFile = File(stored.imagePath)
+        if (existingFile == null || !existingFile.exists() || newFile.length() > existingFile.length()) {
+            val oldImage = existing.imagePath
+            val oldThumb = existing.thumbPath
+            giftDao.update(
+                existing.copy(
+                    imagePath = stored.imagePath,
+                    thumbPath = stored.thumbPath.ifEmpty { existing.thumbPath },
+                )
+            )
+            imageStore.deleteImages(oldImage, oldThumb)
+        } else {
+            // 기존 이미지가 더 좋으면 새 복사본은 폐기
+            imageStore.deleteImages(stored.imagePath, stored.thumbPath)
+        }
+    }
+
+    /**
+     * 공유하기·직접 추가 등록. 사용자 의도가 분명한 입력이므로 점수와 무관하게 등록한다.
+     * @return 등록된 건수
+     */
+    suspend fun addSharedImages(uris: List<Uri>, analyzer: GiftIconAnalyzer): Int {
+        var count = 0
+        for (uri in uris) {
+            val stored = runCatching {
+                context.contentResolver.openInputStream(uri)?.use { input ->
+                    imageStore.storeFromStream(input, "share")
+                } ?: error("스트림을 열 수 없음")
+            }.getOrNull() ?: continue
+
+            val analysis = runCatching {
+                analyzer.analyze(stored.imagePath)
+            }.getOrNull() ?: AnalysisResult(
+                score = 100,
+                decision = AnalysisResult.Decision.AUTO,
+                barcode = null,
+                ocrText = "",
+                expiryEpochDay = null,
+                brand = null,
+                productName = "공유받은 이미지",
+                amount = null,
+                reasons = emptyList(),
+            )
+
+            val outcome = register(
+                analysis = analysis,
+                stored = stored,
+                sourceType = "share",
+                sourceRef = uri.toString(),
+                receivedAt = DateUtils.nowMillis(),
+                manual = true,
+            )
+            if (outcome.result != RegisterResult.DUPLICATE) count++
+        }
+        return count
+    }
+
+    /** 확인함: "기프티콘 맞아요". 유효기간을 직접 입력하면 함께 저장한다. */
+    suspend fun confirmReview(id: Long, expiryText: String?) {
+        val item = giftDao.getById(id) ?: return
+        var expiresOn = item.expiresOn
+        if (!expiryText.isNullOrBlank()) {
+            ExpiryParser.parse(expiryText)?.let { expiresOn = it }
+        }
+        giftDao.update(item.copy(needsReview = false, expiresOn = expiresOn))
+    }
+
+    /** 확인함: "아니에요". 항목과 이미지를 삭제한다. */
+    suspend fun rejectReview(id: Long) {
+        val item = giftDao.getById(id) ?: return
+        imageStore.deleteImages(item.imagePath, item.thumbPath)
+        giftDao.delete(item)
+    }
+
+    suspend fun markUsed(id: Long) {
+        giftDao.setStatus(id, GiftIcon.STATUS_USED, DateUtils.nowMillis())
+    }
+
+    suspend fun markAvailable(id: Long) {
+        giftDao.setStatus(id, GiftIcon.STATUS_AVAILABLE, null)
+    }
+
+    suspend fun delete(id: Long) {
+        val item = giftDao.getById(id) ?: return
+        imageStore.deleteImages(item.imagePath, item.thumbPath)
+        giftDao.delete(item)
+    }
+
+    /** 정보 수정. 고친 필드는 editedFields에 기록해 재스캔이 덮어쓰지 않게 한다. */
+    suspend fun updateFields(
+        id: Long,
+        brand: String,
+        productName: String,
+        expiryEpochDay: Long?,
+        amount: Long?,
+        memo: String,
+    ) {
+        val item = giftDao.getById(id) ?: return
+        val edited = mutableSetOf<String>()
+        if (brand != item.brand) edited += "brand"
+        if (productName != item.productName) edited += "productName"
+        if (expiryEpochDay != item.expiresOn) edited += "expiresOn"
+        if (amount != item.amount) edited += "amount"
+        giftDao.update(
+            item.copy(
+                brand = brand,
+                productName = productName,
+                expiresOn = expiryEpochDay,
+                amount = amount,
+                memo = memo,
+                editedFields = edited.joinToString(","),
+            )
+        )
+    }
+
+    /** 처리 기록 남기기(재검사와 중복 방지). */
+    suspend fun recordProcessed(
+        sourceId: String,
+        sourceKey: String,
+        contentHash: String?,
+        dhash: Long,
+        result: String,
+        score: Int,
+    ) {
+        val retries = processedDao.getRetryCount(sourceId, sourceKey)
+        processedDao.upsert(
+            ProcessedItem(
+                sourceId = sourceId,
+                sourceKey = sourceKey,
+                contentHash = contentHash,
+                dhash = dhash,
+                result = result,
+                score = score,
+                retryCount = retries,
+                processedAt = DateUtils.nowMillis(),
+            )
+        )
+    }
+}

@@ -1,0 +1,100 @@
+plugins {
+    id("com.android.application") version "8.13.0"
+    id("org.jetbrains.kotlin.android") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28"
+}
+
+android {
+    namespace = "com.conkeeper.app"
+    // Android 17(API 37.0) 플랫폼은 새 마이너 버전 체계라 AGP 8.13이 인식하지 못함 → 36 기준
+    compileSdk = 36
+
+    defaultConfig {
+        applicationId = "com.conkeeper.app"
+        minSdk = 35
+        targetSdk = 36
+        versionCode = 1
+        versionName = "1.0.0"
+    }
+
+    buildTypes {
+        release {
+            isMinifyEnabled = false
+            // 플레이스토어 배포 없이 APK 직접 설치가 목적이라 디버그 키로 서명한다.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = "17"
+    }
+
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
+
+    sourceSets {
+        getByName("main") {
+            manifest.srcFile("src/main/AndroidManifest.xml")
+            java.srcDirs("src/main/java")
+            res.srcDirs("src/main/res")
+            assets.srcDirs("src/main/assets")
+        }
+    }
+
+    packaging {
+        resources.excludes += setOf(
+            "META-INF/DEPENDENCIES",
+            "META-INF/LICENSE*",
+            "META-INF/NOTICE*",
+        )
+    }
+}
+
+dependencies {
+    implementation("androidx.core:core-ktx:1.17.0")
+    implementation("androidx.activity:activity-compose:1.10.1")
+    implementation("androidx.lifecycle:lifecycle-runtime-ktx:2.9.2")
+    implementation("androidx.lifecycle:lifecycle-runtime-compose:2.9.2")
+    implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.2")
+
+    implementation(platform("androidx.compose:compose-bom:2025.08.00"))
+    implementation("androidx.compose.ui:ui")
+    implementation("androidx.compose.ui:ui-tooling-preview")
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.material:material-icons-extended")
+    debugImplementation("androidx.compose.ui:ui-tooling")
+
+    // Room
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.room:room-ktx:2.6.1")
+    ksp("androidx.room:room-compiler:2.6.1")
+
+    // DataStore(설정)
+    implementation("androidx.datastore:datastore-preferences:1.1.2")
+
+    // WorkManager(주기 갱신)
+    implementation("androidx.work:work-runtime-ktx:2.10.3")
+
+    // ML Kit - 기기 내 처리, 네트워크 불필요
+    implementation("com.google.mlkit:barcode-scanning:17.3.0")
+    implementation("com.google.mlkit:text-recognition-korean:16.0.1")
+
+    // 이미지 로딩
+    implementation("io.coil-kt:coil-compose:2.7.0")
+
+    // 앱 잠금
+    implementation("androidx.biometric:biometric:1.1.0")
+
+    // 바코드 렌더링(상세·큰 보기)
+    implementation("com.google.zxing:core:3.5.3")
+
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")
+}
