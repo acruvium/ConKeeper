@@ -29,6 +29,10 @@ data class SyncReport(
     val candidates: Int = 0,
     val rejected: Int = 0,
     val failed: Int = 0,
+    /** 시간 예산이 다 돼 훑지 못한 항목이 남았으면 true. 곧바로 이어서 실행해야 한다. */
+    val hasMore: Boolean = false,
+    /** 다시 시도할 실패 항목 때문에 멈춘 소스가 있으면 true. 잠시 뒤 이어서 실행해야 한다. */
+    val retryPending: Boolean = false,
 ) {
     val total: Int get() = registered + merged + duplicates + candidates + rejected + failed
     operator fun plus(other: SyncReport) = SyncReport(
@@ -38,6 +42,8 @@ data class SyncReport(
         candidates + other.candidates,
         rejected + other.rejected,
         failed + other.failed,
+        hasMore || other.hasMore,
+        retryPending || other.retryPending,
     )
 }
 
@@ -49,6 +55,8 @@ class SourceSyncResult {
     var candidates = 0
     var rejected = 0
     var failed = 0
+    var hasMore = false
+    var retryPending = false
     val registeredItems = mutableListOf<GiftIcon>()
 }
 
@@ -56,6 +64,8 @@ class SourceSyncResult {
  * 수집 오케스트레이터.
  * 소스별로 체크포인트 이후 항목만 한 번에 최대 [BATCH_SIZE]건씩 처리하고,
  * 묶음이 성공한 뒤에야 체크포인트를 앞으로 옮긴다.
+ * 체크포인트가 없는 첫 실행은 전체 기간을, 이후에는 마지막으로 확인한 지점부터 훑는다.
+ * 한 번의 실행은 [RUN_TIME_BUDGET_MS] 안에서 끝내고, 남은 항목은 [SyncReport.hasMore]로 알린다.
  */
 class CollectorManager(
     private val context: Context,
@@ -74,20 +84,18 @@ class CollectorManager(
     /** 주기·지금·첫 동기화 작업이 겹쳐 같은 항목을 두 번 처리하지 않도록 한 번에 하나만 돈다. */
     private val syncMutex = Mutex()
 
-    suspend fun syncAll(): SyncReport = syncMutex.withLock { syncAllLocked() }
+    suspend fun syncAll(): SyncReport {
+        // WorkManager 작업은 10분을 넘기면 중단되므로 그 전에 새 묶음 시작을 멈춘다.
+        // 앞선 동기화를 기다리는 시간도 작업 시간에 들어가므로 잠금 전에 잰다.
+        val deadline = DateUtils.nowMillis() + RUN_TIME_BUDGET_MS
+        return syncMutex.withLock { syncAllLocked(deadline) }
+    }
 
-    private suspend fun syncAllLocked(): SyncReport {
+    private suspend fun syncAllLocked(deadline: Long): SyncReport {
         val config = DetectionConfig.load(context)
         val analyzer = GiftIconAnalyzer(context, config)
         val current = settings.settingsFlow.first()
         val now = DateUtils.nowMillis()
-
-        // 첫 스캔 범위: 체크포인트가 없는 소스에만 적용된다.
-        val initialSince = if (current.initialScanDays > 0) {
-            now - current.initialScanDays * 24 * 60 * 60 * 1000L
-        } else {
-            Long.MIN_VALUE
-        }
 
         var report = SyncReport()
         val newlyRegistered = mutableListOf<GiftIcon>()
@@ -95,7 +103,7 @@ class CollectorManager(
 
         // 1) 문자(MMS)
         if (current.mmsEnabled && hasPermission(Manifest.permission.READ_SMS)) {
-            val r = syncMmsSource(analyzer, initialSince)
+            val r = syncMmsSource(analyzer, deadline)
             report += r.toReport()
             newlyRegistered += r.registeredItems
             newCandidates += r.candidates
@@ -107,7 +115,7 @@ class CollectorManager(
                 analyzer,
                 MediaStoreCollector.KAKAO_SOURCE_ID,
                 MediaStoreCollector.KAKAO_FOLDER,
-                initialSince,
+                deadline,
             )
             report += r.toReport()
             newlyRegistered += r.registeredItems
@@ -121,7 +129,7 @@ class CollectorManager(
                     analyzer,
                     MediaStoreCollector.sourceIdOf(folder.relativePath),
                     folder.relativePath,
-                    Long.MIN_VALUE,
+                    deadline,
                 )
                 report += r.toReport()
                 newlyRegistered += r.registeredItems
@@ -138,30 +146,26 @@ class CollectorManager(
         if (newCandidates > 0) {
             notifier.notifyReview(giftRepo.observeReviewCount().first())
         }
-
-        // 첫 스캔 범위는 소진한다.
-        if (current.initialScanDays > 0) {
-            settings.setInitialScanDays(-1)
-        }
         return report
     }
 
-    private suspend fun syncMmsSource(analyzer: GiftIconAnalyzer, initialSince: Long): SourceSyncResult {
+    private suspend fun syncMmsSource(analyzer: GiftIconAnalyzer, deadline: Long): SourceSyncResult {
         val result = SourceSyncResult()
         val sourceId = MmsCollector.SOURCE_ID
         val checkpoint = checkpointDao.get(sourceId)
 
-        // 첫 실행이면 과거 범위 제한을 시작 위치로 삼는다(조회 단계에서 걸러야 오래된 문자에 막히지 않음).
-        var lastDate = checkpoint?.lastTimestamp
-            ?: if (initialSince > Long.MIN_VALUE) initialSince else 0L
+        // 체크포인트가 없으면(첫 실행) 가장 오래된 문자부터 전체를 훑는다.
+        var lastDate = checkpoint?.lastTimestamp ?: 0L
         var lastId = checkpoint?.lastRowId ?: 0L
         var imported = checkpoint?.importedCount ?: 0
-        var batchCount = 0
 
-        while (batchCount < MAX_BATCHES_PER_RUN) {
+        while (true) {
+            if (DateUtils.nowMillis() >= deadline) {
+                result.hasMore = true
+                break
+            }
             val batch = mmsCollector.fetchAfter(lastDate, lastId, BATCH_SIZE)
             val scannedUpTo = batch.lastScanned ?: break
-            batchCount++
 
             // 다시 시도할 실패 항목이 생기면 그 앞까지만 체크포인트를 옮긴다.
             var pendingRetry = false
@@ -208,7 +212,11 @@ class CollectorManager(
                     importedCount = imported,
                 )
             )
-            if (pendingRetry || !batch.hasMore) break
+            if (pendingRetry) {
+                result.retryPending = true
+                break
+            }
+            if (!batch.hasMore) break
         }
         return result
     }
@@ -217,21 +225,22 @@ class CollectorManager(
         analyzer: GiftIconAnalyzer,
         sourceId: String,
         folderPath: String,
-        initialSince: Long,
+        deadline: Long,
     ): SourceSyncResult {
         val result = SourceSyncResult()
         val checkpoint = checkpointDao.get(sourceId)
+        // 체크포인트가 없으면(첫 실행) 폴더 전체를 훑는다.
         var lastGeneration = checkpoint?.lastGeneration ?: 0L
         var lastRowId = checkpoint?.lastRowId ?: 0L
         var imported = checkpoint?.importedCount ?: 0
-        val firstRun = checkpoint == null
-        var batchCount = 0
 
-        while (batchCount < MAX_BATCHES_PER_RUN) {
-            val since = if (firstRun) initialSince else Long.MIN_VALUE
-            val candidates = mediaCollector.fetchAfter(folderPath, lastGeneration, lastRowId, since, BATCH_SIZE)
+        while (true) {
+            if (DateUtils.nowMillis() >= deadline) {
+                result.hasMore = true
+                break
+            }
+            val candidates = mediaCollector.fetchAfter(folderPath, lastGeneration, lastRowId, BATCH_SIZE)
             if (candidates.isEmpty()) break
-            batchCount++
 
             var pendingRetry = false
             var lastDone: MediaImageCandidate? = null
@@ -272,7 +281,11 @@ class CollectorManager(
                     importedCount = imported,
                 )
             )
-            if (pendingRetry || candidates.size < BATCH_SIZE) break
+            if (pendingRetry) {
+                result.retryPending = true
+                break
+            }
+            if (candidates.size < BATCH_SIZE) break
         }
         return result
     }
@@ -393,7 +406,7 @@ class CollectorManager(
     }
 
     private fun SourceSyncResult.toReport() =
-        SyncReport(registered, merged, duplicates, candidates, rejected, failed)
+        SyncReport(registered, merged, duplicates, candidates, rejected, failed, hasMore, retryPending)
 
     private fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
@@ -402,8 +415,11 @@ class CollectorManager(
         /** 한 번의 묶음 크기(명세서: 최대 50건). */
         const val BATCH_SIZE = 50
 
-        /** 한 번의 실행에서 처리할 최대 묶음 수. */
-        const val MAX_BATCHES_PER_RUN = 5
+        /**
+         * 한 번의 실행에서 새 묶음을 시작할 수 있는 시간(6분).
+         * WorkManager의 10분 제한 안에서 마지막 묶음까지 끝낼 여유를 둔다.
+         */
+        const val RUN_TIME_BUDGET_MS = 6 * 60 * 1000L
 
         /** 이 횟수 이상 실패하면 확인함으로 올린다. */
         const val RETRY_LIMIT = 3
