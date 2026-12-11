@@ -32,13 +32,11 @@ class MediaStoreCollector(private val context: Context) {
      * @param folderPrefix MediaStore relative_path 접두사. 예: "Pictures/KakaoTalk/"
      * @param lastGeneration 마지막 처리 세대 번호
      * @param lastRowId 마지막 처리 MediaStore _ID
-     * @param sinceEpochMillis 이 시각보다 추가된 파일만(첫 스캔 범위용). Long.MIN_VALUE면 제한 없음.
      */
     suspend fun fetchAfter(
         folderPrefix: String,
         lastGeneration: Long,
         lastRowId: Long,
-        sinceEpochMillis: Long = Long.MIN_VALUE,
         limit: Int = 50,
     ): List<MediaImageCandidate> = withContext(Dispatchers.IO) {
         val projection = mutableListOf(
@@ -103,7 +101,6 @@ class MediaStoreCollector(private val context: Context) {
                         (generation == lastGeneration && id > lastRowId)
                     if (!isNew) continue
                     val dateAdded = cursor.getLong(dateCol) * 1000L
-                    if (dateAdded < sinceEpochMillis) continue
                     result.add(
                         MediaImageCandidate(
                             mediaId = id,

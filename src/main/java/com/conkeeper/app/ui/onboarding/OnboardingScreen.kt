@@ -8,16 +8,13 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -39,19 +36,13 @@ import com.conkeeper.app.ui.theme.BrandBlue
 import com.conkeeper.app.work.WorkerScheduler
 import kotlinx.coroutines.launch
 
-private val scanOptions = listOf(
-    -1L to "전체",
-    90L to "최근 90일",
-    30L to "최근 30일",
-)
-
 /** API 33+는 READ_MEDIA_IMAGES, 그 이전은 READ_EXTERNAL_STORAGE. */
 private fun permissionMedia(): String =
     if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_IMAGES
     else Manifest.permission.READ_EXTERNAL_STORAGE
 
 /**
- * 온보딩: 간략 안내 → 초기 스캔 범위 → 권한 요청 → 첫 스캔 예약.
+ * 온보딩: 간략 안내 → 권한 요청 → 첫 스캔(전체 기간) 예약.
  */
 @Composable
 fun OnboardingScreen(onFinished: () -> Unit) {
@@ -59,7 +50,6 @@ fun OnboardingScreen(onFinished: () -> Unit) {
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
 
-    var scanDays by remember { mutableStateOf(-1L) }
     var granted by remember { mutableStateOf(setOf<String>()) }
 
     val smsLauncher = rememberLauncherForActivityResult(
@@ -87,26 +77,12 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         )
         Text(
             "콘지기가 MMS와 카카오톡 사진함에서 기프티콘 사진을 찾아\n" +
-                "유효기간을 읽고 D-day로 알려줘요. 모든 처리는 폰 안에서만 이뤄요.",
+                "유효기간을 읽고 D-day로 알려줘요. 모든 처리는 폰 안에서만 이뤄요.\n\n" +
+                "처음 시작하면 지난 문자와 사진함 전체를 끝까지 점검하고,\n" +
+                "그다음부터는 마지막으로 확인한 곳 이후에 새로 온 것만 살펴봐요.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
-
-        Card(shape = MaterialTheme.shapes.large) {
-            Column(modifier = Modifier.padding(16.dp)) {
-                Text("첫 스캔 범위", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.size(8.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    scanOptions.forEach { (days, label) ->
-                        FilterChip(
-                            selected = scanDays == days,
-                            onClick = { scanDays = days },
-                            label = { Text(label) },
-                        )
-                    }
-                }
-            }
-        }
 
         // 권한
         Card(shape = MaterialTheme.shapes.large) {
@@ -154,7 +130,6 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         Button(
             onClick = {
                 scope.launch {
-                    app.settingsStore.setInitialScanDays(scanDays)
                     app.settingsStore.setOnboarded(true)
                     WorkerScheduler.scheduleFirstSync(context)
                     onFinished()

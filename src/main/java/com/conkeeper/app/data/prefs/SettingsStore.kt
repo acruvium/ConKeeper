@@ -30,8 +30,6 @@ class SettingsStore(private val context: Context) {
         /** 만료 알림 시점(일 전). 0은 당일. */
         val notifyDays: Set<String> = DEFAULT_NOTIFY_DAYS,
         val appLock: Boolean = false,
-        /** 첫 스캔 범위(일). -1 = 전체. 온보딩에서 정하며 첫 스캔 후 소진된다. */
-        val initialScanDays: Long = -1,
         val lastSyncAt: Long = 0,
     )
 
@@ -43,7 +41,6 @@ class SettingsStore(private val context: Context) {
             intervalHours = prefs[KEY_INTERVAL_HOURS] ?: 6,
             notifyDays = prefs[KEY_NOTIFY_DAYS] ?: DEFAULT_NOTIFY_DAYS,
             appLock = prefs[KEY_APP_LOCK] ?: false,
-            initialScanDays = prefs[KEY_INITIAL_SCAN_DAYS] ?: -1,
             lastSyncAt = prefs[KEY_LAST_SYNC_AT] ?: 0,
         )
     }
@@ -70,10 +67,6 @@ class SettingsStore(private val context: Context) {
 
     suspend fun setAppLock(value: Boolean) {
         context.dataStore.edit { it[KEY_APP_LOCK] = value }
-    }
-
-    suspend fun setInitialScanDays(days: Long) {
-        context.dataStore.edit { it[KEY_INITIAL_SCAN_DAYS] = days }
     }
 
     suspend fun setLastSyncAt(time: Long) {
@@ -111,7 +104,6 @@ class SettingsStore(private val context: Context) {
         private val KEY_INTERVAL_HOURS = longPreferencesKey("interval_hours")
         private val KEY_NOTIFY_DAYS = stringSetPreferencesKey("notify_days")
         private val KEY_APP_LOCK = booleanPreferencesKey("app_lock")
-        private val KEY_INITIAL_SCAN_DAYS = longPreferencesKey("initial_scan_days")
         private val KEY_LAST_SYNC_AT = longPreferencesKey("last_sync_at")
         private val KEY_EXPIRY_NOTIFIED = stringSetPreferencesKey("expiry_notified")
     }

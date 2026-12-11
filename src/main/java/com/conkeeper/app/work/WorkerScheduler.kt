@@ -53,7 +53,21 @@ object WorkerScheduler {
         )
     }
 
-    /** 온보딩 완료 직후 첫 스캔 예약. */
+    /**
+     * 남은 항목을 이어서 훑을 1회 작업 예약. 실행 중인 SyncWorker가 스스로 부르므로
+     * REPLACE(자기 자신 취소)·KEEP(예약 안 됨) 대신 현재 작업 뒤에 붙인다.
+     */
+    fun continueSync(context: Context, delayMinutes: Long) {
+        WorkManager.getInstance(context).enqueueUniqueWork(
+            "conkeeper.sync.continue",
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            OneTimeWorkRequestBuilder<SyncWorker>()
+                .setInitialDelay(delayMinutes, TimeUnit.MINUTES)
+                .build(),
+        )
+    }
+
+    /** 온보딩 완료 직후 첫 스캔(전체 기간) 예약. */
     fun scheduleFirstSync(context: Context) {
         WorkManager.getInstance(context).enqueueUniqueWork(
             "conkeeper.sync.first",
