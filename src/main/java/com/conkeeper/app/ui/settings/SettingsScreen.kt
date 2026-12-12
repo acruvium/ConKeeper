@@ -51,7 +51,7 @@ fun SettingsScreen() {
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         // 자동 갱신 주기
-        Card(shape = MaterialTheme.shapes.large) {
+        Card(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     "자동 갱신 주기",
@@ -83,7 +83,7 @@ fun SettingsScreen() {
         }
 
         // 만료 알림 시점
-        Card(shape = MaterialTheme.shapes.large) {
+        Card(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     "만료 알림 받기",
@@ -118,7 +118,7 @@ fun SettingsScreen() {
         }
 
         // 앱 정보
-        Card(shape = MaterialTheme.shapes.large) {
+        Card(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
             Column(modifier = Modifier.padding(16.dp)) {
                 Text(
                     "콘지기",

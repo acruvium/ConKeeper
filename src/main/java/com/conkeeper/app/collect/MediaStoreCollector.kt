@@ -120,6 +120,29 @@ class MediaStoreCollector(private val context: Context) {
         result
     }
 
+    /**
+     * 사진이 들어 있는 폴더별 사진 수. 감시 폴더를 트리에서 고를 때 쓴다.
+     * 키는 끝 슬래시를 뺀 relative_path(예: "Pictures/KakaoTalk").
+     */
+    suspend fun listImageFolders(): Map<String, Int> = withContext(Dispatchers.IO) {
+        val counts = mutableMapOf<String, Int>()
+        runCatching {
+            context.contentResolver.query(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                arrayOf(MediaStore.MediaColumns.RELATIVE_PATH),
+                null, null, null,
+            )?.use { cursor ->
+                val relCol = cursor.getColumnIndexOrThrow(MediaStore.MediaColumns.RELATIVE_PATH)
+                while (cursor.moveToNext()) {
+                    val path = cursor.getString(relCol)?.trim('/') ?: continue
+                    if (path.isEmpty()) continue
+                    counts[path] = (counts[path] ?: 0) + 1
+                }
+            }
+        }
+        counts
+    }
+
     /** 이미지 바이트 읽기. 실패하면 null. */
     suspend fun readBytes(candidate: MediaImageCandidate): ByteArray? = withContext(Dispatchers.IO) {
         runCatching {
