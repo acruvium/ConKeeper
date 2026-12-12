@@ -44,11 +44,11 @@ interface GiftIconDao {
     @Query(
         """
         SELECT COUNT(*) AS usable,
-               SUM(CASE WHEN expiresOn IS NOT NULL AND expiresOn <= :threshold THEN 1 ELSE 0 END) AS expiringSoon
+               SUM(CASE WHEN expiresOn IS NOT NULL AND expiresOn >= :today AND expiresOn <= :threshold THEN 1 ELSE 0 END) AS expiringSoon
         FROM gifticon WHERE status = 0
         """
     )
-    fun observeSummary(threshold: Long): Flow<VaultSummary>
+    fun observeSummary(today: Long, threshold: Long): Flow<VaultSummary>
 
     /** 확인함: 판정 후보와 인식 실패 항목. 최신순. */
     @Query("SELECT * FROM gifticon WHERE needsReview = 1 ORDER BY registeredAt DESC")

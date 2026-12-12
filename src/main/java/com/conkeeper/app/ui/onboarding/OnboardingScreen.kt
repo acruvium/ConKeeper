@@ -62,6 +62,20 @@ fun OnboardingScreen(onFinished: () -> Unit) {
         ActivityResultContracts.RequestPermission(),
     ) { if (it) granted = granted + Manifest.permission.POST_NOTIFICATIONS }
 
+    fun startFirstScan() {
+        scope.launch {
+            app.settingsStore.setOnboarded(true)
+            WorkerScheduler.scheduleFirstSync(context)
+            onFinished()
+        }
+    }
+
+    // 「시작하기」: 아직 허용하지 않은 권한을 한 번에 묻고, 답을 받은 뒤 첫 스캔을 예약한다.
+    // (권한 행의 「허용」을 누르지 않고 시작하면 권한 없이 스캔이 돌아 아무것도 못 찾던 문제)
+    val startLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { startFirstScan() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -129,11 +143,14 @@ fun OnboardingScreen(onFinished: () -> Unit) {
 
         Button(
             onClick = {
-                scope.launch {
-                    app.settingsStore.setOnboarded(true)
-                    WorkerScheduler.scheduleFirstSync(context)
-                    onFinished()
+                val missing = listOf(
+                    Manifest.permission.READ_SMS,
+                    permissionMedia(),
+                    Manifest.permission.POST_NOTIFICATIONS,
+                ).filter {
+                    ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
                 }
+                if (missing.isEmpty()) startFirstScan() else startLauncher.launch(missing.toTypedArray())
             },
             modifier = Modifier
                 .fillMaxWidth()
