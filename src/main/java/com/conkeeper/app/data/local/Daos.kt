@@ -156,3 +156,17 @@ interface WatchFolderDao {
     @Query("DELETE FROM watch_folder WHERE relativePath = :relativePath")
     suspend fun delete(relativePath: String)
 }
+
+@Dao
+interface SendRecordDao {
+
+    /** 한 기프티콘의 보낸 기록. 최신순. */
+    @Query("SELECT * FROM send_record WHERE giftIconId = :giftIconId ORDER BY sentAt DESC")
+    fun observeByGiftIcon(giftIconId: Long): Flow<List<SendRecord>>
+
+    @Insert
+    suspend fun insert(record: SendRecord): Long
+
+    @Query("DELETE FROM send_record WHERE giftIconId = :giftIconId")
+    suspend fun deleteByGiftIcon(giftIconId: Long)
+}

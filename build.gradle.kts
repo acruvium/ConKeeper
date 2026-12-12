@@ -17,8 +17,8 @@ android {
         applicationId = "com.conkeeper.app"
         minSdk = 35
         targetSdk = 36
-        versionCode = 7
-        versionName = "1.1.2"
+        versionCode = 8
+        versionName = "1.2.0"
     }
 
     // 릴리스 서명: keystore.properties가 있으면 전용 릴리스 키 사용,

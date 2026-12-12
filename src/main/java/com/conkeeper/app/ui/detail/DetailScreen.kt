@@ -55,6 +55,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +68,7 @@ import coil.compose.AsyncImage
 import com.conkeeper.app.ConKeeperApp
 import com.conkeeper.app.collect.MmsCollector
 import com.conkeeper.app.data.local.GiftIcon
+import com.conkeeper.app.data.local.SendRecord
 import com.conkeeper.app.ui.common.statusLabel
 import com.conkeeper.app.ui.theme.ExpiringOrange
 import com.conkeeper.app.util.DateUtils
@@ -126,15 +128,29 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
         app.giftIconRepository.observeById(id).onEach { loaded = true }
     }
     val item by itemFlow.collectAsStateWithLifecycle(initialValue = null)
+    val sendRecords by remember(id) { app.giftIconRepository.observeSendRecords(id) }
+        .collectAsStateWithLifecycle(initialValue = emptyList())
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
-    // 보내기: 문자 앱·카카오톡에서 돌아오면 삭제할지 묻는다(실제로 보냈는지는 알 수 없으므로 물어본다).
+    // 보내기: 문자 앱·카카오톡에서 돌아오면 보냈는지 묻는다(실제로 보냈는지는 알 수 없으므로 물어본다).
+    // 보냈다고 하면 보낸 기록을 남기고 사용 완료로 바꾼다.
     val context = LocalContext.current
-    var askDeleteAfterSend by remember { mutableStateOf(false) }
+    var sendChannel by rememberSaveable { mutableStateOf(SendChannel.MMS) }
+    var sendStartedAt by rememberSaveable { mutableStateOf(0L) }
+    var askSent by rememberSaveable { mutableStateOf(false) }
+    var recipient by rememberSaveable { mutableStateOf("") }
     val sendLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.StartActivityForResult(),
-    ) { askDeleteAfterSend = true }
+    ) {
+        askSent = true
+        // 문자로 보냈으면 방금 보낸 문자의 받는 번호를 찾아 미리 채운다.
+        if (sendChannel == SendChannel.MMS) {
+            scope.launch {
+                MmsCollector(context).findSentRecipient(sendStartedAt)?.let { recipient = formatSender(it) }
+            }
+        }
+    }
 
     val current = item
     if (current == null) {
@@ -185,6 +201,9 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                             Toast.makeText(context, "이미지를 읽을 수 없어요", Toast.LENGTH_SHORT).show()
                             return@launch
                         }
+                        sendChannel = channel
+                        sendStartedAt = System.currentTimeMillis()
+                        recipient = ""
                         try {
                             sendLauncher.launch(GiftSend.buildIntent(context, uri, channel))
                         } catch (e: ActivityNotFoundException) {
@@ -194,26 +213,38 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                     }
                 }
             }
+            SendHistoryCard(sendRecords)
             SourceCard(current)
         }
     }
 
-    if (askDeleteAfterSend) {
+    if (askSent) {
         AlertDialog(
-            onDismissRequest = { askDeleteAfterSend = false },
+            onDismissRequest = { askSent = false },
             title = { Text("기프티콘을 보냈나요?") },
-            text = { Text("보냈다면 보관함에서 삭제할까요? 삭제하면 이미지와 정보가 함께 지워지고 되돌릴 수 없어요.") },
+            text = {
+                Column {
+                    Text("보냈다면 보낸 기록을 남기고 «사용 완료»로 바꿔 더는 쓸 수 없게 해요.")
+                    Spacer(Modifier.size(12.dp))
+                    OutlinedTextField(
+                        value = recipient,
+                        onValueChange = { recipient = it },
+                        label = { Text("받는 사람 (선택)") },
+                        placeholder = { Text("이름이나 번호") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+            },
             confirmButton = {
                 TextButton(onClick = {
-                    askDeleteAfterSend = false
-                    scope.launch {
-                        app.giftIconRepository.delete(current.id)
-                        onBack()
-                    }
-                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+                    askSent = false
+                    val to = recipient.trim()
+                    scope.launch { app.giftIconRepository.recordSend(current.id, sendChannel.name, to) }
+                }) { Text("보냈어요") }
             },
             dismissButton = {
-                TextButton(onClick = { askDeleteAfterSend = false }) { Text("남겨두기") }
+                TextButton(onClick = { askSent = false }) { Text("안 보냈어요") }
             },
         )
     }
@@ -354,6 +385,37 @@ private fun SendActions(onSend: (SendChannel) -> Unit) {
                 onClick = { onSend(channel) },
                 modifier = Modifier.weight(1f),
             ) { Text(channel.label) }
+        }
+    }
+}
+
+/** 보낸 기록 카드. 받는 사람, 보낸 경로와 시각. 기록이 없으면 그리지 않는다. */
+@Composable
+private fun SendHistoryCard(records: List<SendRecord>) {
+    if (records.isEmpty()) return
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Column(modifier = Modifier.padding(14.dp)) {
+            Text("보낸 기록", style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.Bold)
+            records.forEach { record ->
+                val channel = SendChannel.entries.find { it.name == record.channel }?.shortLabel ?: record.channel
+                Spacer(Modifier.size(8.dp))
+                Text(
+                    record.recipient.ifBlank { "받는 사람 미입력" },
+                    style = MaterialTheme.typography.bodyMedium,
+                    fontWeight = FontWeight.Medium,
+                )
+                Text(
+                    "$channel · ${DateUtils.formatTimestamp(record.sentAt)}",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
         }
     }
 }
