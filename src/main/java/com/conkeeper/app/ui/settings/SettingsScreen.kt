@@ -4,6 +4,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,17 +15,21 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Card
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.conkeeper.app.BuildConfig
+import android.widget.Toast
 import com.conkeeper.app.ConKeeperApp
+import com.conkeeper.app.ui.lock.AppLock
 import com.conkeeper.app.ui.theme.BrandBlue
 import com.conkeeper.app.work.WorkerScheduler
 import kotlinx.coroutines.launch
@@ -114,6 +119,37 @@ fun SettingsScreen() {
                         )
                     }
                 }
+            }
+        }
+
+        // 앱 잠금
+        Card(shape = MaterialTheme.shapes.large, modifier = Modifier.fillMaxWidth()) {
+            Row(
+                modifier = Modifier.padding(16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        "앱 잠금 (지문)",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Text(
+                        "앱을 열 때 지문으로 확인해요. 지문이 안 되면 휴대폰 화면 잠금(PIN·패턴)으로 열 수 있어요.",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+                Switch(
+                    checked = settings?.appLock == true,
+                    onCheckedChange = { on ->
+                        if (on && !AppLock.isAvailable(context)) {
+                            Toast.makeText(context, "휴대폰 설정에서 지문이나 화면 잠금을 먼저 등록해 주세요", Toast.LENGTH_LONG).show()
+                        } else {
+                            scope.launch { app.settingsStore.setAppLock(on) }
+                        }
+                    },
+                )
             }
         }
 

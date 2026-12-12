@@ -1,6 +1,7 @@
 package com.conkeeper.app.data.local
 
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 
 /** 기프티콘 한 건. 명세서 6장의 gifticon 테이블. */
@@ -80,4 +81,16 @@ data class WatchFolder(
     val label: String,
     val enabled: Boolean,
     val addedAt: Long,
+)
+
+/** 기프티콘을 다른 사람에게 보낸 기록. 기프티콘 하나에 여러 건이 쌓일 수 있다. */
+@Entity(tableName = "send_record", indices = [Index("giftIconId")])
+data class SendRecord(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val giftIconId: Long,
+    /** 보낸 경로. SendChannel 이름(MMS | KAKAO). */
+    val channel: String,
+    /** 받는 사람(이름이나 번호). 모르면 빈 문자열. */
+    val recipient: String,
+    val sentAt: Long,
 )

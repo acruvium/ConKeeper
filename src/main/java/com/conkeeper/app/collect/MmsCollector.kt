@@ -166,6 +166,36 @@ class MmsCollector(private val context: Context) {
         }.getOrNull()
     }
 
+    /**
+     * since(ms) 이후에 보낸(보낸편지함·발신 대기) 문자 중 가장 최근 것의 받는 사람 번호.
+     * 기프티콘을 문자로 보내고 돌아왔을 때 받는 사람을 미리 채우는 데 쓴다. 못 찾으면 null.
+     * (RCS 채팅으로 나간 경우 MMS 저장소에 남지 않아 찾지 못할 수 있다.)
+     */
+    suspend fun findSentRecipient(since: Long): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val messageId = context.contentResolver.query(
+                Telephony.Mms.CONTENT_URI,
+                arrayOf(Telephony.Mms._ID),
+                "${Telephony.Mms.MESSAGE_BOX} IN (?, ?) AND ${Telephony.Mms.DATE} >= ?",
+                arrayOf(
+                    Telephony.Mms.MESSAGE_BOX_SENT.toString(),
+                    Telephony.Mms.MESSAGE_BOX_OUTBOX.toString(),
+                    // MMS 저장소의 date는 초 단위
+                    (since / 1000).toString(),
+                ),
+                "${Telephony.Mms.DATE} DESC",
+            )?.use { if (it.moveToFirst()) it.getLong(0) else null } ?: return@runCatching null
+
+            val uri = Uri.parse("content://mms/$messageId/addr")
+            context.contentResolver.query(uri, arrayOf("address", "type"), null, null, null)?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    if (cursor.getInt(1) == ADDR_TYPE_TO) return@use cursor.getString(0)
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
     private fun readPartText(partId: Long): String? = runCatching {
         val uri = Uri.withAppendedPath(Telephony.Mms.Part.CONTENT_URI, partId.toString())
         context.contentResolver.openInputStream(uri)?.use { input ->
@@ -182,5 +212,8 @@ class MmsCollector(private val context: Context) {
 
         /** MMS 주소 행의 보낸 사람 유형(PduHeaders.FROM, 0x89). */
         private const val ADDR_TYPE_FROM = 137
+
+        /** MMS 주소 행의 받는 사람 유형(PduHeaders.TO, 0x97). */
+        private const val ADDR_TYPE_TO = 151
     }
 }

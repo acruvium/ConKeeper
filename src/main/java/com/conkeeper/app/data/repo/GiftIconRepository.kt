@@ -10,6 +10,7 @@ import com.conkeeper.app.collect.StoredImage
 import com.conkeeper.app.data.local.AppDatabase
 import com.conkeeper.app.data.local.GiftIcon
 import com.conkeeper.app.data.local.ProcessedItem
+import com.conkeeper.app.data.local.SendRecord
 import com.conkeeper.app.data.local.SourceCount
 import com.conkeeper.app.data.local.VaultSummary
 import com.conkeeper.app.util.DateUtils
@@ -33,6 +34,7 @@ class GiftIconRepository(
 ) {
     private val giftDao = db.giftIconDao()
     private val processedDao = db.processedItemDao()
+    private val sendDao = db.sendRecordDao()
 
     fun observeVault(statusFilter: Int, query: String): Flow<List<GiftIcon>> =
         giftDao.observeList(statusFilter, query.trim())
@@ -49,6 +51,15 @@ class GiftIconRepository(
     fun observeById(id: Long): Flow<GiftIcon?> = giftDao.observeById(id)
 
     suspend fun getById(id: Long): GiftIcon? = giftDao.getById(id)
+
+    fun observeSendRecords(id: Long): Flow<List<SendRecord>> = sendDao.observeByGiftIcon(id)
+
+    /** 보낸 기록을 남기고, 내가 더 쓸 수 없으니 사용 완료로 바꾼다. */
+    suspend fun recordSend(id: Long, channel: String, recipient: String) {
+        val now = DateUtils.nowMillis()
+        sendDao.insert(SendRecord(giftIconId = id, channel = channel, recipient = recipient, sentAt = now))
+        giftDao.setStatus(id, GiftIcon.STATUS_USED, now)
+    }
 
     /**
      * 분석 결과를 등록한다.
@@ -209,6 +220,7 @@ class GiftIconRepository(
         val item = giftDao.getById(id) ?: return
         imageStore.deleteImages(item.imagePath, item.thumbPath)
         giftDao.delete(item)
+        sendDao.deleteByGiftIcon(id)
     }
 
     /** 정보 수정. 고친 필드는 editedFields에 기록해 재스캔이 덮어쓰지 않게 한다. */

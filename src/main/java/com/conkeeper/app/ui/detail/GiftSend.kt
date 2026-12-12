@@ -13,9 +13,9 @@ import java.io.File
 import java.io.FileOutputStream
 
 /** 기프티콘을 다른 사람에게 보내는 경로. */
-enum class SendChannel(val label: String) {
-    MMS("문자로 보내기"),
-    KAKAO("카카오톡으로 보내기"),
+enum class SendChannel(val label: String, val shortLabel: String) {
+    MMS("문자로 보내기", "문자"),
+    KAKAO("카카오톡으로 보내기", "카카오톡"),
 }
 
 /**
