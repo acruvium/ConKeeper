@@ -199,6 +199,23 @@ $env:JAVA_HOME = 'C:\Users\PCSA\android-build\jdk17'   # JDK 17 필요
 
 ---
 
+## 📄 라이선스
+
+Copyright 2026 acruvium
+
+콘지기는 [Apache License 2.0](LICENSE)으로 배포해요. 라이선스 조건을 지키면 누구나 자유롭게 쓰고, 고치고, 다시 배포할 수 있어요.
+
+함께 쓰는 라이브러리는 각자의 라이선스를 따라요.
+
+| 라이브러리 | 라이선스 |
+|---|---|
+| AndroidX (Compose · Room · WorkManager · DataStore 등), Kotlin 코루틴 | Apache 2.0 |
+| Coil | Apache 2.0 |
+| ZXing | Apache 2.0 |
+| Google ML Kit (바코드 인식 · 한국어 글자 인식) | 오픈소스 아님 — [ML Kit 이용약관](https://developers.google.com/ml-kit/terms) |
+
+---
+
 ## 📝 변경 이력
 
 ### v1.1.0 (2026-12-12)
