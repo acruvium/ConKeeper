@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -65,7 +64,8 @@ fun SettingsScreen() {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
                 Spacer(Modifier.size(12.dp))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                // 좁은 화면에서 마지막 칩(24시간)이 찌그러지지 않도록 자리가 모자라면 다음 줄로 넘긴다.
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     intervalOptions.forEach { hours ->
                         FilterChip(
                             selected = settings?.intervalHours == hours,

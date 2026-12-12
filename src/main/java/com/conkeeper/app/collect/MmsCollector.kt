@@ -92,6 +92,7 @@ class MmsCollector(private val context: Context) {
                     Telephony.Mms.Part._ID,
                     Telephony.Mms.Part.CONTENT_TYPE,
                     Telephony.Mms.Part.NAME,
+                    Telephony.Mms.Part.TEXT,
                 )
                 runCatching {
                     resolver.query(
@@ -103,10 +104,12 @@ class MmsCollector(private val context: Context) {
                     )?.use { cursor ->
                         val idCol = cursor.getColumnIndexOrThrow(Telephony.Mms.Part._ID)
                         val ctCol = cursor.getColumnIndexOrThrow(Telephony.Mms.Part.CONTENT_TYPE)
+                        val textCol = cursor.getColumnIndexOrThrow(Telephony.Mms.Part.TEXT)
                         while (cursor.moveToNext()) {
                             val ct = cursor.getString(ctCol) ?: continue
                             if (ct.startsWith("text/plain") && body == null) {
-                                body = readPartText(cursor.getLong(idCol))
+                                // 본문은 대개 text 컬럼에 들어 있고 파일(_data)이 없다. 없을 때만 파일로 읽는다.
+                                body = cursor.getString(textCol) ?: readPartText(cursor.getLong(idCol))
                             } else if (imagePartId < 0 && IMAGE_MIME_TYPES.any { ct.equals(it, ignoreCase = true) }) {
                                 imagePartId = cursor.getLong(idCol)
                                 imageMime = ct
@@ -142,6 +145,7 @@ class MmsCollector(private val context: Context) {
     /**
      * 발신번호: best effort로 찾는다.
      * 일부 기기에서만 지원되는 content://mms/{id}/addr 을 시도하고, 실패하면 null.
+     * 주소 목록에는 받는 사람도 섞여 있으므로 보낸 사람(type=137) 행을 고른다.
      * 발신번호 점수는 등록 번호 목록이 있을 때만 효력이 있다.
      */
     suspend fun findSender(messageId: Long): String? = withContext(Dispatchers.IO) {
@@ -151,7 +155,13 @@ class MmsCollector(private val context: Context) {
                 val addrCol = cursor.getColumnIndex("address")
                     .takeIf { it >= 0 }
                     ?: return@use null
-                if (cursor.moveToFirst()) cursor.getString(addrCol) else null
+                val typeCol = cursor.getColumnIndex("type")
+                while (cursor.moveToNext()) {
+                    if (typeCol < 0 || cursor.getInt(typeCol) == ADDR_TYPE_FROM) {
+                        return@use cursor.getString(addrCol)
+                    }
+                }
+                null
             }
         }.getOrNull()
     }
@@ -169,5 +179,8 @@ class MmsCollector(private val context: Context) {
 
         /** sourceId 문자열(명세서 6장). */
         const val SOURCE_ID = "mms"
+
+        /** MMS 주소 행의 보낸 사람 유형(PduHeaders.FROM, 0x89). */
+        private const val ADDR_TYPE_FROM = 137
     }
 }

@@ -14,6 +14,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import com.conkeeper.app.analyze.ExpiryParser
 import java.text.DecimalFormat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.onEach
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -104,15 +105,19 @@ private fun sourceLabel(sourceType: String): String = when {
 fun DetailScreen(id: Long, onBack: () -> Unit) {
     val app = LocalContext.current.applicationContext as ConKeeperApp
     val scope = rememberCoroutineScope()
-    val item by app.giftIconRepository.observeById(id)
-        .collectAsStateWithLifecycle(initialValue = null)
+    // DB에서 첫 값을 받기 전에는 null이다. 그때 닫아 버리면 화면이 열리자마자 닫히므로,
+    // 첫 값을 받은 뒤에도 null일 때(삭제됨·없는 항목)만 닫는다.
+    var loaded by remember(id) { mutableStateOf(false) }
+    val itemFlow = remember(id) {
+        app.giftIconRepository.observeById(id).onEach { loaded = true }
+    }
+    val item by itemFlow.collectAsStateWithLifecycle(initialValue = null)
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
     val current = item
     if (current == null) {
-        // 삭제되었거나 항목 없음 → 종료
-        LaunchedEffect(Unit) { onBack() }
+        if (loaded) LaunchedEffect(Unit) { onBack() }
         return
     }
 

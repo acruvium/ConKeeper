@@ -37,8 +37,10 @@ class GiftIconRepository(
     fun observeVault(statusFilter: Int, query: String): Flow<List<GiftIcon>> =
         giftDao.observeList(statusFilter, query.trim())
 
-    fun observeSummary(): Flow<VaultSummary> =
-        giftDao.observeSummary(DateUtils.todayEpochDay() + 30)
+    fun observeSummary(): Flow<VaultSummary> {
+        val today = DateUtils.todayEpochDay()
+        return giftDao.observeSummary(today, today + 30)
+    }
 
     fun observeReviewItems(): Flow<List<GiftIcon>> = giftDao.observeReviewItems()
     fun observeReviewCount(): Flow<Int> = giftDao.observeReviewCount()
@@ -72,23 +74,27 @@ class GiftIconRepository(
             }
         }
 
-        // 내용 해시 중복 확인(이미 등록/후보로 처리된 적 있는 그림)
+        // 내용 해시 중복 확인(이미 등록/후보로 처리된 적 있는 그림).
+        // 실패·제외 기록은 보관함에 없는 그림이므로 대조하지 않는다(제외된 그림을 공유하기로 직접 등록할 수 있게).
         val byHash = processedDao.findByContentHash(stored.contentHash)
-        if (byHash != null && byHash.result != "failed") {
+        if (byHash != null && byHash.result in DEDUPE_RESULTS) {
             imageStore.deleteImages(stored.imagePath, stored.thumbPath)
             return RegisterOutcome(RegisterResult.DUPLICATE)
         }
 
-        // 지각 해시 중복 확인(크기만 다른 같은 그림)
-        if (stored.dhash != 0L) {
+        // 지각 해시 중복 확인(크기만 다른 같은 그림).
+        // 바코드가 있으면 건너뛴다: 같은 디자인의 다른 쿠폰(바코드만 다름)은 지각 해시가 같게 나온다.
+        if (stored.dhash != 0L && barcodeValue.isNullOrBlank()) {
             val byDhash = processedDao.findByDhash(stored.dhash)
-            if (byDhash != null && byDhash.result != "failed") {
+            if (byDhash != null && byDhash.result in DEDUPE_RESULTS) {
                 imageStore.deleteImages(stored.imagePath, stored.thumbPath)
                 return RegisterOutcome(RegisterResult.DUPLICATE)
             }
         }
 
         val needsReview = !manual && analysis.decision == AnalysisResult.Decision.REVIEW
+        // 과거 내역에서 찾은 쿠폰은 이미 만료됐을 수 있다. 하루 1회 만료 점검을 기다리지 않고 바로 만료로 둔다.
+        val alreadyExpired = analysis.expiryEpochDay?.let { it < DateUtils.todayEpochDay() } == true
         val id = giftDao.insert(
             GiftIcon(
                 brand = analysis.brand ?: "미분류",
@@ -97,7 +103,7 @@ class GiftIconRepository(
                 barcodeFormat = analysis.barcode?.formatName,
                 expiresOn = analysis.expiryEpochDay,
                 amount = analysis.amount,
-                status = GiftIcon.STATUS_AVAILABLE,
+                status = if (alreadyExpired) GiftIcon.STATUS_EXPIRED else GiftIcon.STATUS_AVAILABLE,
                 imagePath = stored.imagePath,
                 thumbPath = stored.thumbPath,
                 sourceType = sourceType,
@@ -105,7 +111,7 @@ class GiftIconRepository(
                 receivedAt = receivedAt,
                 registeredAt = DateUtils.nowMillis(),
                 usedAt = null,
-                memo = "",
+                memo = analysis.giftSender?.let { "보낸 분: $it" } ?: "",
                 needsReview = needsReview,
                 editedFields = "",
                 score = analysis.score,
@@ -255,5 +261,10 @@ class GiftIconRepository(
                 processedAt = DateUtils.nowMillis(),
             )
         )
+    }
+
+    private companion object {
+        /** 중복 대조에 쓰는 처리 기록 결과. 보관함·확인함에 들어간 그림만 해당한다. */
+        val DEDUPE_RESULTS = setOf("registered", "candidate")
     }
 }

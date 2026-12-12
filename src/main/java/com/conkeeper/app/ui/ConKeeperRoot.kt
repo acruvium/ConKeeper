@@ -1,6 +1,7 @@
 package com.conkeeper.app.ui
 
 import android.net.Uri
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -154,6 +155,8 @@ private fun MainShell(
 
         // 상세 화면 오버레이
         detailId?.let { giftId ->
+            // 시스템 뒤로가기는 앱을 닫지 말고 상세만 닫는다.
+            BackHandler { detailId = null }
             Box(
                 modifier = Modifier
                     .fillMaxSize()

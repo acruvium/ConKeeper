@@ -36,6 +36,8 @@ data class AnalysisResult(
     val productName: String?,
     val amount: Long?,
     val reasons: List<String>,
+    /** 선물 보낸 사람. MMS 본문의 "From.홍길동", "보내는 분 : 홍길동" 등에서 찾는다. */
+    val giftSender: String? = null,
 ) {
     enum class Decision { AUTO, REVIEW, REJECT }
 }
@@ -105,7 +107,10 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
             bitmap.recycle()
             // 4. 점수 산정
             var score = 0
-            if (barcode != null) {
+            if (barcode != null && isWebAddress(barcode.value)) {
+                // 광고·안내문의 신청용 QR은 웹 주소다. 쿠폰 바코드(번호)로 보지 않는다.
+                reasons += "QR이 웹 주소 — 쿠폰 바코드로 보지 않음(+0)"
+            } else if (barcode != null) {
                 score += config.barcodePoints
                 reasons += "바코드/QR 있음(+${config.barcodePoints})"
             }
@@ -158,8 +163,21 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
                 productName = productName,
                 amount = amount,
                 reasons = reasons,
+                giftSender = mmsBody?.let { extractGiftSender(it) },
             )
         }
+
+    /** 선물 보낸 사람 이름. 못 찾으면 null. */
+    private fun extractGiftSender(body: String): String? {
+        for (regex in giftSenderRegexes) {
+            val name = regex.find(body)?.groupValues?.get(1)
+                ?.trim()
+                ?.trimEnd('.', ',', '!', ')', ']')
+                ?.trim()
+            if (!name.isNullOrEmpty() && name.length <= 20) return name
+        }
+        return null
+    }
 
     /** 브랜드 사전과 대조. MMS 본문도 함께 본다. */
     private fun matchBrand(ocrText: String, mmsBody: String?): String? {
@@ -183,6 +201,11 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
      * OCR 줄 가운데 유효기간·바코드 관련 줄을 제외한 첫 의미 있는 줄을 쓴다.
      */
     private fun extractProductName(ocrText: String, mmsBody: String?): String? {
+        // 쿠폰에 "상품명 : 아메리카노 R"처럼 적혀 있으면 그 값을 쓴다(위쪽 배너 문구보다 정확).
+        productLabelRegex.find(ocrText)?.groupValues?.get(1)?.trim()
+            ?.takeIf { it.length in 2..40 }
+            ?.let { return it }
+
         val skipPatterns = listOf("유효기간", "사용기한", "사용기간", "교환기한", "만료", "바코드", "쿠폰번호", "번호", "http", "www")
         for (rawLine in ocrText.lines()) {
             val line = rawLine.trim()
@@ -207,6 +230,11 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
         val text = ocrText + "\n" + (mmsBody ?: "")
         val match = amountRegex.find(text) ?: return null
         return match.groupValues[1].replace(",", "").toLongOrNull()
+    }
+
+    private fun isWebAddress(value: String): Boolean {
+        val v = value.trim().lowercase()
+        return v.startsWith("http://") || v.startsWith("https://") || v.startsWith("www.")
     }
 
     private fun normalizeNumber(number: String): String = number.filter { it.isDigit() }.takeLast(10)
@@ -256,6 +284,20 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
 
     companion object {
         private const val MAX_SIDE = 2000
+
+        /** "상품명 : 아메리카노 R" — 글자 사이 공백(상 품 명)과 전각 콜론도 허용한다. */
+        private val productLabelRegex = Regex("""상\s*품\s*명\s*[:：]?\s*(.+)""")
+
+        /**
+         * 선물 보낸 사람 표기. 위에서부터 먼저 맞는 것을 쓴다.
+         * "[보내시는 분의 메시지]" 같은 제목 줄은 콜론이 없으므로 걸리지 않는다.
+         */
+        private val giftSenderRegexes = listOf(
+            Regex("""(?im)^\s*from\s*[.:：]?\s*(\S{1,15})\s*$"""),
+            Regex("""보내(?:시는|신|는)\s*분\s*[:：]\s*([^\n]+)"""),
+            Regex("""보낸\s*(?:분|사람|이)\s*[:：]\s*([^\n]+)"""),
+            Regex("""(\S{1,15})\s*님이\s*(?:보내신|보낸)\s*선물"""),
+        )
     }
 
     class ImageReadException(message: String) : Exception(message)

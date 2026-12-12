@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- 문자 저장소의 MMS와 첨부 이미지 읽기 -->
     <uses-permission android:name="android.permission.READ_SMS" />
@@ -8,7 +9,9 @@
     <!-- 만료 알림, 신규 등록 알림 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
 
-    <!-- 인터넷 권한을 선언하지 않는다. 앱이 외부로 데이터를 보낼 방법이 없다. -->
+    <!-- 인터넷 권한을 선언하지 않는다. 앱이 외부로 데이터를 보낼 방법이 없다.
+         ML Kit가 쓰는 Google 전송 모듈(datatransport)이 병합 과정에서 끼워 넣는 권한도 제거한다. -->
+    <uses-permission android:name="android.permission.INTERNET" tools:node="remove" />
 
     <application
         android:name=".ConKeeperApp"

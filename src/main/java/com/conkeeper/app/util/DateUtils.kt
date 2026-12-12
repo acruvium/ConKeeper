@@ -26,7 +26,7 @@ object DateUtils {
     fun formatDDay(epochDay: Long): String {
         val days = daysUntil(epochDay)
         return when {
-            days < 0 -> "D${days}"
+            days < 0 -> "D+${-days}"
             days == 0L -> "D-Day"
             else -> "D-$days"
         }

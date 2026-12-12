@@ -370,21 +370,10 @@ class CollectorManager(
         val retries = processedDao.getRetryCount(sourceId, key) + 1
         val giveUp = retries >= RETRY_LIMIT
         val demote = giveUp && stored != null
-        processedDao.upsert(
-            ProcessedItem(
-                sourceId = sourceId,
-                sourceKey = key,
-                contentHash = stored?.contentHash,
-                dhash = stored?.dhash ?: 0L,
-                result = if (demote) "candidate" else "failed",
-                score = 0,
-                retryCount = retries,
-                processedAt = DateUtils.nowMillis(),
-            )
-        )
-        result.failed++
 
         if (giveUp && stored != null) {
+            // 확인함 등록을 처리 기록보다 먼저 한다. 기록을 먼저 남기면 register가 같은 내용 해시의
+            // 그 기록을 보고 중복으로 판단해 이미지를 지워 버려, 확인함에 아무것도 올라가지 않는다.
             val fallback = AnalysisResult(
                 score = 0,
                 decision = AnalysisResult.Decision.REVIEW,
@@ -402,6 +391,20 @@ class CollectorManager(
             // 다음 실행에서 다시 저장하므로 이번 복사본은 지운다.
             imageStore.deleteImages(stored.imagePath, stored.thumbPath)
         }
+
+        processedDao.upsert(
+            ProcessedItem(
+                sourceId = sourceId,
+                sourceKey = key,
+                contentHash = stored?.contentHash,
+                dhash = stored?.dhash ?: 0L,
+                result = if (demote) "candidate" else "failed",
+                score = 0,
+                retryCount = retries,
+                processedAt = DateUtils.nowMillis(),
+            )
+        )
+        result.failed++
         return !giveUp
     }
 
