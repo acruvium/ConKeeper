@@ -1,6 +1,7 @@
 package com.conkeeper.app.ui.detail
 
 import android.graphics.Bitmap
+import android.telephony.PhoneNumberUtils
 import android.graphics.Color as AndroidColor
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -52,6 +53,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
@@ -63,6 +65,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
 import com.conkeeper.app.ConKeeperApp
+import com.conkeeper.app.collect.MmsCollector
 import com.conkeeper.app.data.local.GiftIcon
 import com.conkeeper.app.ui.common.statusLabel
 import com.conkeeper.app.ui.theme.ExpiringOrange
@@ -101,6 +104,13 @@ private fun sourceLabel(sourceType: String): String = when {
     sourceType.startsWith("media:") -> "갤러리 (${sourceType.removePrefix("media:")})"
     sourceType == "share" -> "공유하기"
     else -> "직접 추가"
+}
+
+/** 발신번호 표시용. 15xx·16xx·18xx 대표번호는 1588-6474처럼, 나머지는 국내 형식으로. */
+private fun formatSender(raw: String): String {
+    val digits = raw.filter { it.isDigit() }
+    if (digits.length == 8 && digits[0] == '1') return "${digits.take(4)}-${digits.drop(4)}"
+    return PhoneNumberUtils.formatNumber(raw, "KR") ?: raw
 }
 
 /** 상세 화면: 이미지·바코드 큰 보기, 정보 수정, 상태 변경, 삭제. */
@@ -351,6 +361,16 @@ private fun SendActions(onSend: (SendChannel) -> Unit) {
 /** 출처/등록 메타데이터 카드. */
 @Composable
 private fun SourceCard(item: GiftIcon) {
+    val context = LocalContext.current
+    // 문자 출처는 sourceRef("메시지 {id}")로 문자 저장소에서 보낸 번호를 찾는다. 못 찾으면 표시하지 않는다.
+    val sender by produceState<String?>(null, item.id) {
+        val messageId = item.sourceRef?.removePrefix("메시지 ")?.toLongOrNull()
+        value = if (item.sourceType == "mms" && messageId != null) {
+            MmsCollector(context).findSender(messageId)?.let(::formatSender)
+        } else {
+            null
+        }
+    }
     Card(
         modifier = Modifier
             .fillMaxWidth()
@@ -359,7 +379,7 @@ private fun SourceCard(item: GiftIcon) {
         shape = RoundedCornerShape(12.dp),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
-            InfoLine("출처", sourceLabel(item.sourceType))
+            InfoLine("출처", sourceLabel(item.sourceType) + (sender?.let { " · $it" } ?: ""))
             item.sourceRef?.takeIf { it.isNotBlank() }?.let { InfoLine("원본 참조", it) }
             item.receivedAt?.let { InfoLine("수신 시각", DateUtils.formatTimestamp(it)) }
             InfoLine("등록 시각", DateUtils.formatTimestamp(item.registeredAt))
