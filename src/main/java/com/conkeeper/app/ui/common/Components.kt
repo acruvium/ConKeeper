@@ -12,6 +12,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -38,13 +40,17 @@ fun dDayColor(days: Long): Color = when {
     else -> MaterialTheme.colorScheme.onSurfaceVariant
 }
 
-/** 썸네일. 파일이 없거나 로드 실패하면 회색 박스. */
+/** 흑백 필터(채도 0). */
+private val GrayscaleFilter = ColorFilter.colorMatrix(ColorMatrix().apply { setToSaturation(0f) })
+
+/** 썸네일. 파일이 없거나 로드 실패하면 회색 박스. grayscale이면 흑백으로 그린다(사용 완료 표시). */
 @Composable
 fun GiftThumb(
     path: String?,
     modifier: Modifier = Modifier,
     size: Dp = 56.dp,
     corner: Dp = 10.dp,
+    grayscale: Boolean = false,
 ) {
     Box(
         modifier = modifier
@@ -58,6 +64,7 @@ fun GiftThumb(
                 model = File(path),
                 contentDescription = null,
                 contentScale = ContentScale.Crop,
+                colorFilter = if (grayscale) GrayscaleFilter else null,
                 modifier = Modifier.matchParentSize(),
             )
         } else {

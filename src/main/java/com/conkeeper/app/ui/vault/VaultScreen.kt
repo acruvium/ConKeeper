@@ -178,7 +178,7 @@ private fun VaultRow(item: GiftIcon, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        GiftThumb(item.thumbPath ?: item.imagePath)
+        GiftThumb(item.thumbPath ?: item.imagePath, grayscale = item.status == GiftIcon.STATUS_USED)
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
