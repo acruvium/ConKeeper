@@ -18,9 +18,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Switch
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.size
 import com.conkeeper.app.data.local.WatchFolder
 import com.conkeeper.app.ui.theme.BrandBlue
@@ -43,6 +41,15 @@ import com.conkeeper.app.ConKeeperApp
 import com.conkeeper.app.util.DateUtils
 import com.conkeeper.app.work.WorkerScheduler
 import kotlinx.coroutines.launch
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
+import com.conkeeper.app.collect.MediaStoreCollector
 
 /** 동기화 화면: 소스 on/off, 마지막 동기화, 체크포인트 상태, 감시 폴더. */
 @Composable
@@ -151,7 +158,7 @@ fun SyncScreen() {
         if (checkpoints.isNotEmpty()) {
             SectionTitle("소스별 진행 상태")
             checkpoints.forEach { cp ->
-                Card(shape = MaterialTheme.shapes.medium) {
+                Card(shape = MaterialTheme.shapes.medium, modifier = Modifier.fillMaxWidth()) {
                     Column(modifier = Modifier.padding(14.dp)) {
                         Text(
                             cp.sourceId,
@@ -204,47 +211,23 @@ fun SyncScreen() {
         }
     }
 
-    // 폴더 추가 dialog
+    // 폴더 추가: 사진이 있는 폴더를 트리로 보여 주고 눌러서 고른다.
     if (showAddFolder) {
-        var path by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { showAddFolder = false },
-            title = { Text("감시할 폴더 추가") },
-            text = {
-                Column {
-                    Text(
-                        "갤러리 폴더 경로를 입력해요. 예: Pictures/KakaoTalk/2025, Download",
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                    Spacer(Modifier.size(12.dp))
-                    OutlinedTextField(
-                        value = path,
-                        onValueChange = { path = it },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
+        FolderTreeDialog(
+            watched = folders.map { it.relativePath }.toSet(),
+            onDismiss = { showAddFolder = false },
+            onSelect = { path ->
+                showAddFolder = false
+                scope.launch {
+                    app.database.watchFolderDao().upsert(
+                        WatchFolder(
+                            relativePath = path,
+                            label = path.substringAfterLast('/'),
+                            enabled = true,
+                            addedAt = DateUtils.nowMillis(),
+                        ),
                     )
                 }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val normalized = path.trim().trim('/')
-                    if (normalized.isNotBlank()) {
-                        showAddFolder = false
-                        scope.launch {
-                            app.database.watchFolderDao().upsert(
-                                WatchFolder(
-                                    relativePath = normalized,
-                                    label = normalized.substringAfterLast('/'),
-                                    enabled = true,
-                                    addedAt = DateUtils.nowMillis(),
-                                ),
-                            )
-                        }
-                    }
-                }) { Text("추가") }
-            },
-            dismissButton = {
-                TextButton(onClick = { showAddFolder = false }) { Text("취소") }
             },
         )
     }
@@ -321,6 +304,134 @@ private fun FolderRow(folder: WatchFolder, onToggle: (Boolean) -> Unit, onDelete
             }
             Switch(checked = folder.enabled, onCheckedChange = onToggle)
             TextButton(onClick = onDelete) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+        }
+    }
+}
+
+/** 폴더 트리의 한 줄. count는 하위 폴더까지 합친 사진 수. */
+private data class FolderNode(
+    val path: String,
+    val name: String,
+    val depth: Int,
+    val count: Int,
+    val hasChildren: Boolean,
+)
+
+/** 폴더별 사진 수 → 부모 폴더까지 채운 트리 순서 목록. */
+private fun buildFolderNodes(counts: Map<String, Int>): List<FolderNode> {
+    val all = mutableSetOf<String>()
+    for (path in counts.keys) {
+        val parts = path.split('/')
+        for (i in 1..parts.size) all += parts.take(i).joinToString("/")
+    }
+    // 구분자를 가장 작은 문자로 바꿔 정렬하면 부모 바로 뒤에 자식이 온다.
+    return all.sortedBy { it.replace('/', '\u0000').lowercase() }.map { path ->
+        FolderNode(
+            path = path,
+            name = path.substringAfterLast('/'),
+            depth = path.count { it == '/' },
+            count = counts.entries.sumOf { (k, v) -> if (k == path || k.startsWith("$path/")) v else 0 },
+            hasChildren = all.any { it.startsWith("$path/") },
+        )
+    }
+}
+
+/**
+ * 감시 폴더 고르기. 사진이 들어 있는 폴더만 트리로 보여 준다.
+ * ▸를 누르면 하위 폴더를 펼치고, 폴더 이름을 누르면 그 폴더(하위 폴더 포함)를 감시한다.
+ */
+@Composable
+private fun FolderTreeDialog(
+    watched: Set<String>,
+    onDismiss: () -> Unit,
+    onSelect: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    var nodes by remember { mutableStateOf<List<FolderNode>?>(null) }
+    var expanded by remember { mutableStateOf(setOf<String>()) }
+    LaunchedEffect(Unit) {
+        nodes = buildFolderNodes(MediaStoreCollector(context).listImageFolders())
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text("감시할 폴더 선택") },
+        text = {
+            val list = nodes
+            when {
+                list == null -> Text("폴더를 찾는 중이에요…")
+                list.isEmpty() -> Text(
+                    "사진이 있는 폴더를 찾지 못했어요.\n사진 읽기 권한이 켜져 있는지 확인해 주세요.",
+                )
+                else -> {
+                    // 조상 폴더가 모두 펼쳐진 줄만 보인다.
+                    val visible = list.filter { node ->
+                        val parts = node.path.split('/')
+                        (1 until parts.size).all { i -> parts.take(i).joinToString("/") in expanded }
+                    }
+                    LazyColumn(modifier = Modifier.heightIn(max = 420.dp)) {
+                        items(visible, key = { it.path }) { node ->
+                            FolderTreeRow(
+                                node = node,
+                                isExpanded = node.path in expanded,
+                                isWatched = node.path in watched,
+                                onToggle = {
+                                    expanded = if (node.path in expanded) expanded - node.path
+                                    else expanded + node.path
+                                },
+                                onSelect = { onSelect(node.path) },
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {},
+        dismissButton = { TextButton(onClick = onDismiss) { Text("닫기") } },
+    )
+}
+
+@Composable
+private fun FolderTreeRow(
+    node: FolderNode,
+    isExpanded: Boolean,
+    isWatched: Boolean,
+    onToggle: () -> Unit,
+    onSelect: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(start = (node.depth * 16).dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(36.dp)
+                .clickable(enabled = node.hasChildren, onClick = onToggle),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (node.hasChildren) Text(if (isExpanded) "▾" else "▸", fontSize = 18.sp)
+        }
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clickable(enabled = !isWatched, onClick = onSelect)
+                .padding(vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                "📁 ${node.name}",
+                style = MaterialTheme.typography.bodyMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                if (isWatched) "감시 중" else "${node.count}장",
+                style = MaterialTheme.typography.labelSmall,
+                color = if (isWatched) BrandBlue else MaterialTheme.colorScheme.onSurfaceVariant,
+            )
         }
     }
 }

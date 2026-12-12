@@ -28,6 +28,10 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import android.content.ActivityNotFoundException
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material3.AlertDialog
@@ -115,6 +119,13 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
 
     var showDeleteDialog by remember { mutableStateOf(false) }
 
+    // 보내기: 문자 앱·카카오톡에서 돌아오면 삭제할지 묻는다(실제로 보냈는지는 알 수 없으므로 물어본다).
+    val context = LocalContext.current
+    var askDeleteAfterSend by remember { mutableStateOf(false) }
+    val sendLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { askDeleteAfterSend = true }
+
     val current = item
     if (current == null) {
         if (loaded) LaunchedEffect(Unit) { onBack() }
@@ -156,8 +167,45 @@ fun DetailScreen(id: Long, onBack: () -> Unit) {
                 }
             }
             DetailActions(current, onDeleteClick = { showDeleteDialog = true })
+            if (current.status == GiftIcon.STATUS_AVAILABLE && current.imagePath != null) {
+                SendActions { channel ->
+                    scope.launch {
+                        val uri = GiftSend.prepareImage(context, current.imagePath)
+                        if (uri == null) {
+                            Toast.makeText(context, "이미지를 읽을 수 없어요", Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        try {
+                            sendLauncher.launch(GiftSend.buildIntent(context, uri, channel))
+                        } catch (e: ActivityNotFoundException) {
+                            val target = if (channel == SendChannel.KAKAO) "카카오톡이" else "문자 앱이"
+                            Toast.makeText(context, "$target 설치돼 있지 않아요", Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                }
+            }
             SourceCard(current)
         }
+    }
+
+    if (askDeleteAfterSend) {
+        AlertDialog(
+            onDismissRequest = { askDeleteAfterSend = false },
+            title = { Text("기프티콘을 보냈나요?") },
+            text = { Text("보냈다면 보관함에서 삭제할까요? 삭제하면 이미지와 정보가 함께 지워지고 되돌릴 수 없어요.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    askDeleteAfterSend = false
+                    scope.launch {
+                        app.giftIconRepository.delete(current.id)
+                        onBack()
+                    }
+                }) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { askDeleteAfterSend = false }) { Text("남겨두기") }
+            },
+        )
     }
 
     if (showDeleteDialog) {
@@ -279,6 +327,24 @@ private fun DetailActions(item: GiftIcon, onDeleteClick: () -> Unit) {
             onClick = onDeleteClick,
             modifier = Modifier.weight(1f),
         ) { Text("삭제", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+/** 다른 사람에게 보내기. 받은 정보 없이 쿠폰 이미지만 보낸다. */
+@Composable
+private fun SendActions(onSend: (SendChannel) -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        SendChannel.entries.forEach { channel ->
+            OutlinedButton(
+                onClick = { onSend(channel) },
+                modifier = Modifier.weight(1f),
+            ) { Text(channel.label) }
+        }
     }
 }
 
