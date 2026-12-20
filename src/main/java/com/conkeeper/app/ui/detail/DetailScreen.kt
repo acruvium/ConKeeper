@@ -8,8 +8,24 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.material.icons.filled.ZoomIn
+import androidx.compose.material.icons.filled.ZoomOut
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.isSpecified
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import com.conkeeper.app.analyze.ExpiryParser
@@ -287,14 +303,38 @@ private fun InfoLine(label: String, value: String) {
     }
 }
 
-/** 원본 이미지를 크게 보여준다. */
+private const val MIN_ZOOM = 1f
+private const val MAX_ZOOM = 5f
+private const val ZOOM_STEP = 1.5f
+
+/**
+ * 원본 이미지를 크게 보여준다. 두 손가락으로 벌리거나 오므려 확대·축소하고,
+ * 확대한 상태에서는 한 손가락으로 끌어 옮긴다. 우측 하단 버튼으로도 확대·축소.
+ * 확대하지 않았을 때 한 손가락으로 끌면 화면이 스크롤되도록 그 동작은 가로채지 않는다.
+ */
 @Composable
 private fun DetailImage(item: GiftIcon) {
+    var scale by remember(item.id) { mutableFloatStateOf(MIN_ZOOM) }
+    var offset by remember(item.id) { mutableStateOf(Offset.Zero) }
+    var boxSize by remember { mutableStateOf(IntSize.Zero) }
+
+    // centroid·pan은 박스 가운데 기준 좌표. 손가락 사이 지점이 제자리에 있도록 확대한다.
+    fun zoomBy(zoom: Float, centroid: Offset = Offset.Zero, pan: Offset = Offset.Zero) {
+        val newScale = (scale * zoom).coerceIn(MIN_ZOOM, MAX_ZOOM)
+        val moved = centroid - (centroid - offset) * (newScale / scale) + pan
+        // 이미지가 박스 밖으로 밀려나 빈 곳이 보이지 않게 이동 범위를 제한한다.
+        val maxX = boxSize.width * (newScale - 1f) / 2f
+        val maxY = boxSize.height * (newScale - 1f) / 2f
+        offset = Offset(moved.x.coerceIn(-maxX, maxX), moved.y.coerceIn(-maxY, maxY))
+        scale = newScale
+    }
+
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(280.dp)
-            .background(MaterialTheme.colorScheme.surfaceVariant),
+            .background(MaterialTheme.colorScheme.surfaceVariant)
+            .clipToBounds(),
         contentAlignment = Alignment.Center,
     ) {
         val path = item.imagePath
@@ -303,8 +343,50 @@ private fun DetailImage(item: GiftIcon) {
                 model = File(path),
                 contentDescription = "기프티콘 이미지",
                 contentScale = ContentScale.Fit,
-                modifier = Modifier.fillMaxSize(),
+                modifier = Modifier
+                    .fillMaxSize()
+                    .onSizeChanged { boxSize = it }
+                    .pointerInput(item.id) {
+                        awaitEachGesture {
+                            awaitFirstDown(requireUnconsumed = false)
+                            do {
+                                val event = awaitPointerEvent()
+                                val fingers = event.changes.count { it.pressed }
+                                if (fingers >= 2 || scale > MIN_ZOOM) {
+                                    val center = Offset(size.width / 2f, size.height / 2f)
+                                    val centroid = event.calculateCentroid(useCurrent = true)
+                                    zoomBy(
+                                        zoom = event.calculateZoom(),
+                                        centroid = if (centroid.isSpecified) centroid - center else Offset.Zero,
+                                        pan = event.calculatePan(),
+                                    )
+                                    event.changes.forEach { it.consume() }
+                                }
+                            } while (event.changes.any { it.pressed })
+                        }
+                    }
+                    .graphicsLayer {
+                        scaleX = scale
+                        scaleY = scale
+                        translationX = offset.x
+                        translationY = offset.y
+                    },
             )
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(8.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                FilledTonalIconButton(
+                    onClick = { zoomBy(1f / ZOOM_STEP) },
+                    enabled = scale > MIN_ZOOM,
+                ) { Icon(Icons.Filled.ZoomOut, contentDescription = "축소") }
+                FilledTonalIconButton(
+                    onClick = { zoomBy(ZOOM_STEP) },
+                    enabled = scale < MAX_ZOOM,
+                ) { Icon(Icons.Filled.ZoomIn, contentDescription = "확대") }
+            }
         } else {
             Text("이미지가 없습니다", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
