@@ -12,7 +12,7 @@ import kotlinx.coroutines.flow.first
  * 만료 점검 작업(하루 1회).
  * - 유효기간이 지난 사용 가능 항목은 "만료" 상태로 바꾼다.
  * - 설정에서 고른 시점(30·7·5·3·1일 전, 당일) 항목에 알림을 보낸다.
- * - 이미 알린 "아이디:유효기간" 조합은 [SettingsStore] 기록으로 건너뛴다.
+ * - 이미 알린 "아이디:유효기간:남은 일수" 조합은 [SettingsStore] 기록으로 건너뛴다.
  */
 class ExpiryCheckWorker(
     appContext: Context,
@@ -40,7 +40,8 @@ class ExpiryCheckWorker(
                 continue
             }
             if (days > 30 || days.toInt() !in notifyDays) continue
-            val key = "${item.id}:$expiresOn"
+            // 남은 일수까지 넣어야 30일 전 알림 뒤에도 7·5·3·1일 전, 당일 알림이 나간다.
+            val key = "${item.id}:$expiresOn:$days"
             if (key in notified) continue
             toNotify += item
             notifiedKeys += key

@@ -626,6 +626,7 @@ private fun EditForm(item: GiftIcon, onSave: (DetailFields) -> Unit) {
     }
 
     val editedFields = item.editedFields.split(",").filter { it.isNotBlank() }.toSet()
+    val context = LocalContext.current
 
     Card(
         modifier = Modifier
@@ -690,11 +691,17 @@ private fun EditForm(item: GiftIcon, onSave: (DetailFields) -> Unit) {
             ) {
                 Button(
                     onClick = {
+                        val expiry = ExpiryParser.parse(expiryText)
+                        if (expiry == null && expiryText.isNotBlank()) {
+                            // 읽을 수 없는 날짜를 그대로 저장하면 원래 있던 유효기간이 지워진다.
+                            Toast.makeText(context, "유효기간을 읽을 수 없어요. 2027.03.15처럼 적어 주세요", Toast.LENGTH_SHORT).show()
+                            return@Button
+                        }
                         onSave(
                             DetailFields(
                                 brand = brand.trim(),
                                 productName = product.trim(),
-                                expiryEpochDay = ExpiryParser.parse(expiryText),
+                                expiryEpochDay = expiry,
                                 amount = amountText.filter { it.isDigit() }.toLongOrNull(),
                                 memo = memo.trim(),
                             ),

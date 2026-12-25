@@ -44,8 +44,8 @@ import com.conkeeper.app.data.local.GiftIcon
 import com.conkeeper.app.data.local.VaultSummary
 import com.conkeeper.app.ui.common.DDayBadge
 import com.conkeeper.app.ui.common.GiftThumb
+import com.conkeeper.app.ui.common.dDayColor
 import com.conkeeper.app.ui.common.statusLabel
-import com.conkeeper.app.ui.theme.ExpiredRed
 import com.conkeeper.app.ui.theme.ExpiringOrange
 import com.conkeeper.app.util.DateUtils
 
@@ -218,7 +218,7 @@ private fun VaultRow(item: GiftIcon, onClick: () -> Unit) {
                     DateUtils.formatDDay(item.expiresOn!!),
                     style = MaterialTheme.typography.labelLarge,
                     fontWeight = FontWeight.Bold,
-                    color = if (days <= 7) ExpiringOrange else ExpiredRed,
+                    color = dDayColor(days),
                 )
             } else {
                 Text(

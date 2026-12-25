@@ -9,6 +9,26 @@ plugins {
 }
 
 android {
+    // ── 공용 디버그 서명키 ─────────────────────────────────────────────
+    // PC마다 다른 ~/.android/debug.keystore 대신 D1_key/debug.keystore 하나로 서명한다.
+    // 찾는 순서: gradle 속성 sharedDebugKeystore / 환경변수 SHARED_DEBUG_KEYSTORE
+    //          → 상위 폴더의 D1_key/debug.keystore → F:/Projects/D1_key/debug.keystore
+    signingConfigs.getByName("debug") {
+        val sharedDebugKeystore = (providers.gradleProperty("sharedDebugKeystore").orNull
+            ?: System.getenv("SHARED_DEBUG_KEYSTORE"))?.let { file(it) }
+            ?: generateSequence(rootDir) { it.parentFile }
+                .map { File(it, "D1_key/debug.keystore") }.firstOrNull { it.isFile }
+            ?: File("F:/Projects/D1_key/debug.keystore").takeIf { it.isFile }
+            ?: throw GradleException(
+                "공용 디버그 키(D1_key/debug.keystore)를 찾지 못했습니다. " +
+                    "F:/Projects/D1_key/debug.keystore 를 두거나 -PsharedDebugKeystore=<경로> 로 지정하세요."
+            )
+        storeFile = sharedDebugKeystore
+        storePassword = "android"
+        keyAlias = "androiddebugkey"
+        keyPassword = "android"
+    }
+
     namespace = "com.conkeeper.app"
     // Android 17(API 37.0) 플랫폼은 새 마이너 버전 체계라 AGP 8.13이 인식하지 못함 → 36 기준
     compileSdk = 36
@@ -17,8 +37,8 @@ android {
         applicationId = "com.conkeeper.app"
         minSdk = 35
         targetSdk = 36
-        versionCode = 9
-        versionName = "1.2.1"
+        versionCode = 10
+        versionName = "1.2.2"
     }
 
     // 릴리스 서명: keystore.properties가 있으면 전용 릴리스 키 사용,

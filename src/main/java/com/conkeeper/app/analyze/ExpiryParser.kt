@@ -29,15 +29,15 @@ object ExpiryParser {
         val lines = text.lines()
         for ((index, line) in lines.withIndex()) {
             if (expiryKeywords.any { line.contains(it) }) {
-                extractFromLine(line, today)?.let { candidates += it }
+                candidates += extractDates(line, today)
                 if (index + 1 < lines.size) {
-                    extractFromLine(lines[index + 1], today)?.let { candidates += it }
+                    candidates += extractDates(lines[index + 1], today)
                 }
             }
         }
 
         // 2) 키워드와 무관하게 전체 텍스트에서도 추출
-        extractFromLine(text, today)?.let { candidates += it }
+        extractDates(text, today).firstOrNull()?.let { candidates += it }
 
         if (candidates.isEmpty()) return null
 
@@ -47,19 +47,22 @@ object ExpiryParser {
         return chosen.toEpochDay()
     }
 
-    private fun extractFromLine(line: String, today: LocalDate): LocalDate? {
-        fullDateRegex.find(line)?.let { m ->
-            val (y, mo, d) = m.destructured
-            return toLocalDate(y.toInt(), mo.toInt(), d.toInt())
+    /**
+     * 글에 나오는 날짜를 모두 뽑는다. "2026.01.01 ~ 2026.12.31"처럼 기간으로 적힌 줄에서
+     * 앞 날짜(시작일)만 읽으면 아직 쓸 수 있는 쿠폰이 만료로 등록된다.
+     */
+    private fun extractDates(text: String, today: LocalDate): List<LocalDate> {
+        for ((regex, century) in listOf(fullDateRegex to 0, shortDateRegex to 2000, koreanDateRegex to 2000)) {
+            val dates = regex.findAll(text).mapNotNull { m ->
+                val (y, mo, d) = m.destructured
+                toLocalDate(century + y.toInt(), mo.toInt(), d.toInt())
+            }.toList()
+            if (dates.isNotEmpty()) return dates
         }
-        shortDateRegex.find(line)?.let { m ->
-            val (y, mo, d) = m.destructured
-            toLocalDate(2000 + y.toInt(), mo.toInt(), d.toInt())?.let { return it }
-        }
-        koreanDateRegex.find(line)?.let { m ->
-            val (y, mo, d) = m.destructured
-            return toLocalDate(2000 + y.toInt(), mo.toInt(), d.toInt())
-        }
+        return listOfNotNull(extractMonthDay(text, today))
+    }
+
+    private fun extractMonthDay(line: String, today: LocalDate): LocalDate? {
         monthDayRegex.find(line)?.let { m ->
             val (mo, d) = m.destructured
             val month = mo.toInt()

@@ -83,7 +83,8 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
             val barcode = try {
                 val input = InputImage.fromBitmap(bitmap, 0)
                 val codes = Tasks.await(scanner.process(input))
-                codes.firstOrNull()?.let {
+                // 쿠폰 바코드와 앱 설치·안내용 웹 주소 QR이 함께 있으면 쿠폰 바코드를 고른다.
+                (codes.firstOrNull { !isWebAddress(it.rawValue.orEmpty()) } ?: codes.firstOrNull())?.let {
                     BarcodeHit(
                         value = it.rawValue.orEmpty(),
                         format = it.format,
@@ -179,7 +180,7 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
         return null
     }
 
-    /** 브랜드 사전과 대조. MMS 본문도 함께 본다. */
+    /** 브랜드 사전과 대조해 찾은 브랜드 이름(분류 이름이 아님)을 돌려준다. MMS 본문도 함께 본다. */
     private fun matchBrand(ocrText: String, mmsBody: String?): String? {
         val haystack = buildString {
             append(ocrText)
@@ -188,10 +189,8 @@ class GiftIconAnalyzer(private val context: Context, private val config: Detecti
                 append(mmsBody)
             }
         }
-        for ((label, aliases) in config.brands) {
-            if (aliases.any { haystack.contains(it, ignoreCase = true) }) {
-                return label
-            }
+        for (aliases in config.brands.values) {
+            aliases.firstOrNull { haystack.contains(it, ignoreCase = true) }?.let { return it }
         }
         return null
     }
