@@ -55,8 +55,15 @@ class MmsCollector(private val context: Context) {
                 Telephony.Mms.DATE,
                 Telephony.Mms.THREAD_ID,
             )
-            val selection = "${Telephony.Mms.DATE} > ? OR (${Telephony.Mms.DATE} = ? AND ${Telephony.Mms._ID} > ?)"
-            val args = arrayOf(lastDateSec.toString(), lastDateSec.toString(), lastId.toString())
+            // 받은 문자만 본다. 보낸 문자까지 훑으면 콘지기에서 남에게 보낸 쿠폰이 새 쿠폰으로 다시 등록된다.
+            val selection = "${Telephony.Mms.MESSAGE_BOX} = ? AND " +
+                "(${Telephony.Mms.DATE} > ? OR (${Telephony.Mms.DATE} = ? AND ${Telephony.Mms._ID} > ?))"
+            val args = arrayOf(
+                Telephony.Mms.MESSAGE_BOX_INBOX.toString(),
+                lastDateSec.toString(),
+                lastDateSec.toString(),
+                lastId.toString(),
+            )
             runCatching {
                 resolver.query(
                     Telephony.Mms.CONTENT_URI,

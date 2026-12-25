@@ -157,7 +157,12 @@ fun OnboardingScreen(onFinished: () -> Unit) {
                 .padding(vertical = 8.dp),
         ) { Text("시작하기", fontSize = 16.sp) }
 
-        TextButton(onClick = onFinished) {
+        TextButton(onClick = {
+            scope.launch {
+                app.settingsStore.setOnboarded(true)
+                onFinished()
+            }
+        }) {
             Text("나중에 하기", color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }

@@ -1,5 +1,6 @@
 package com.conkeeper.app.ui.review
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -36,6 +37,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.conkeeper.app.ConKeeperApp
+import com.conkeeper.app.analyze.ExpiryParser
 import com.conkeeper.app.data.local.GiftIcon
 import com.conkeeper.app.ui.common.DDayBadge
 import com.conkeeper.app.ui.common.GiftThumb
@@ -92,6 +94,7 @@ fun ReviewScreen(onOpenDetail: (Long) -> Unit) {
     }
 
     confirmTarget?.let { target ->
+        val context = LocalContext.current
         var expiryText by remember(target.id) { mutableStateOf("") }
         AlertDialog(
             onDismissRequest = { confirmTarget = null },
@@ -114,6 +117,10 @@ fun ReviewScreen(onOpenDetail: (Long) -> Unit) {
             },
             confirmButton = {
                 TextButton(onClick = {
+                    if (expiryText.isNotBlank() && ExpiryParser.parse(expiryText) == null) {
+                        Toast.makeText(context, "유효기간을 읽을 수 없어요. 2027.03.15처럼 적어 주세요", Toast.LENGTH_SHORT).show()
+                        return@TextButton
+                    }
                     confirmTarget = null
                     scope.launch { app.giftIconRepository.confirmReview(target.id, expiryText) }
                 }) { Text("확인") }

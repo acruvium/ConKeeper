@@ -50,7 +50,7 @@ data class ProcessedItem(
     val sourceKey: String,
     val contentHash: String?,
     val dhash: Long?,
-    /** registered | candidate | rejected | failed */
+    /** registered | candidate | rejected | failed | deleted */
     val result: String,
     val score: Int,
     val retryCount: Int,

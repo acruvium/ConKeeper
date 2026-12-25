@@ -73,7 +73,7 @@ class SettingsStore(private val context: Context) {
         context.dataStore.edit { it[KEY_LAST_SYNC_AT] = time }
     }
 
-    /** 만료 알림 발송 기록. "giftIconId:epochDay" 형태가 쌓인다. */
+    /** 만료 알림 발송 기록. "giftIconId:유효기간(epochDay):남은 일수" 형태가 쌓인다. */
     suspend fun addExpiryNotified(ids: List<String>) {
         context.dataStore.edit { prefs ->
             val current = prefs[KEY_EXPIRY_NOTIFIED] ?: emptySet()

@@ -81,14 +81,18 @@ class GiftIconRepository(
             val existing = giftDao.findByBarcode(barcodeValue)
             if (existing != null) {
                 mergeImage(existing, stored)
+                // 확인함에 있던 후보를 사용자가 직접 등록했으면 보관함으로 옮긴다.
+                if (manual) giftDao.setNeedsReview(existing.id, false)
                 return RegisterOutcome(RegisterResult.MERGED, existing.id)
             }
         }
 
         // 내용 해시 중복 확인(이미 등록/후보로 처리된 적 있는 그림).
         // 실패·제외 기록은 보관함에 없는 그림이므로 대조하지 않는다(제외된 그림을 공유하기로 직접 등록할 수 있게).
+        // 사용자가 지운 그림은 자동 스캔에서만 막고, 직접 등록하면 받는다.
+        val dedupeResults = if (manual) DEDUPE_RESULTS else DEDUPE_RESULTS + "deleted"
         val byHash = processedDao.findByContentHash(stored.contentHash)
-        if (byHash != null && byHash.result in DEDUPE_RESULTS) {
+        if (byHash != null && byHash.result in dedupeResults) {
             imageStore.deleteImages(stored.imagePath, stored.thumbPath)
             return RegisterOutcome(RegisterResult.DUPLICATE)
         }
@@ -97,7 +101,7 @@ class GiftIconRepository(
         // 바코드가 있으면 건너뛴다: 같은 디자인의 다른 쿠폰(바코드만 다름)은 지각 해시가 같게 나온다.
         if (stored.dhash != 0L && barcodeValue.isNullOrBlank()) {
             val byDhash = processedDao.findByDhash(stored.dhash)
-            if (byDhash != null && byDhash.result in DEDUPE_RESULTS) {
+            if (byDhash != null && byDhash.result in dedupeResults) {
                 imageStore.deleteImages(stored.imagePath, stored.thumbPath)
                 return RegisterOutcome(RegisterResult.DUPLICATE)
             }
@@ -198,14 +202,28 @@ class GiftIconRepository(
         if (!expiryText.isNullOrBlank()) {
             ExpiryParser.parse(expiryText)?.let { expiresOn = it }
         }
-        giftDao.update(item.copy(needsReview = false, expiresOn = expiresOn))
+        giftDao.update(item.copy(needsReview = false, expiresOn = expiresOn, status = statusFor(item, expiresOn)))
+    }
+
+    /** 유효기간을 고치면 만료 여부도 다시 정한다. 사용 완료는 그대로 둔다. */
+    private fun statusFor(item: GiftIcon, expiresOn: Long?): Int = when {
+        item.status == GiftIcon.STATUS_USED || expiresOn == item.expiresOn -> item.status
+        expiresOn != null && expiresOn < DateUtils.todayEpochDay() -> GiftIcon.STATUS_EXPIRED
+        else -> GiftIcon.STATUS_AVAILABLE
     }
 
     /** 확인함: "아니에요". 항목과 이미지를 삭제한다. */
     suspend fun rejectReview(id: Long) {
         val item = giftDao.getById(id) ?: return
+        markDeleted(item)
         imageStore.deleteImages(item.imagePath, item.thumbPath)
         giftDao.delete(item)
+    }
+
+    /** 지울 그림의 처리 기록을 "deleted"로 바꾼다. 그대로 두면 잘못 지운 쿠폰을 공유하기로 다시 등록할 수 없다. */
+    private suspend fun markDeleted(item: GiftIcon) {
+        val file = item.imagePath?.let { File(it) }?.takeIf { it.exists() } ?: return
+        processedDao.markDeleted(imageStore.sha256(file.readBytes()))
     }
 
     suspend fun markUsed(id: Long) {
@@ -218,6 +236,7 @@ class GiftIconRepository(
 
     suspend fun delete(id: Long) {
         val item = giftDao.getById(id) ?: return
+        markDeleted(item)
         imageStore.deleteImages(item.imagePath, item.thumbPath)
         giftDao.delete(item)
         sendDao.deleteByGiftIcon(id)
@@ -245,6 +264,7 @@ class GiftIconRepository(
                 productName = productName,
                 expiresOn = expiryEpochDay,
                 amount = amount,
+                status = statusFor(item, expiryEpochDay),
                 memo = memo,
                 editedFields = edited.joinToString(","),
             )

@@ -18,13 +18,14 @@ data class SourceCount(val sourceType: String, val count: Int)
 interface GiftIconDao {
 
     /**
-     * 보관함 목록. statusFilter가 -1이면 전체.
+     * 보관함 목록. statusFilter가 -1이면 전체. 확인함에서 아직 등록하지 않은 후보는 넣지 않는다.
      * 만료 임박순: 사용 가능 항목은 유효기간 오름차순, 나머지는 등록 시각 내림차순.
      */
     @Query(
         """
         SELECT * FROM gifticon
-        WHERE (:statusFilter = -1 OR status = :statusFilter)
+        WHERE needsReview = 0
+          AND (:statusFilter = -1 OR status = :statusFilter)
           AND (:query = '' OR brand LIKE '%' || :query || '%'
                OR productName LIKE '%' || :query || '%'
                OR barcodeValue LIKE '%' || :query || '%')
@@ -45,7 +46,7 @@ interface GiftIconDao {
         """
         SELECT COUNT(*) AS usable,
                SUM(CASE WHEN expiresOn IS NOT NULL AND expiresOn >= :today AND expiresOn <= :threshold THEN 1 ELSE 0 END) AS expiringSoon
-        FROM gifticon WHERE status = 0
+        FROM gifticon WHERE status = 0 AND needsReview = 0
         """
     )
     fun observeSummary(today: Long, threshold: Long): Flow<VaultSummary>
@@ -117,6 +118,10 @@ interface ProcessedItemDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(item: ProcessedItem)
+
+    /** 사용자가 지운 그림 표시. 자동 스캔은 계속 막고, 공유하기로는 다시 등록할 수 있게 한다. */
+    @Query("UPDATE processed_item SET result = 'deleted' WHERE contentHash = :hash AND result IN ('registered', 'candidate')")
+    suspend fun markDeleted(hash: String)
 
     @Query("SELECT retryCount FROM processed_item WHERE sourceId = :sourceId AND sourceKey = :sourceKey")
     suspend fun getRetryCount(sourceId: String, sourceKey: String): Int
